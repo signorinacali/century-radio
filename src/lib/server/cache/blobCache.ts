@@ -4,7 +4,7 @@ import { head, put } from '@vercel/blob';
 const memoryJsonCache = new Map<string, string>();
 const memoryBinaryCache = new Map<string, Uint8Array>();
 
-function hasBlobToken(): boolean {
+export function hasBlobToken(): boolean {
 	return Boolean(env.BLOB_READ_WRITE_TOKEN?.trim());
 }
 

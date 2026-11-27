@@ -218,6 +218,14 @@
 					<span class="rounded border border-[var(--cr-border)] bg-[var(--cr-panel)] px-1.5 py-0.5 text-[10px] text-[var(--cr-muted)] uppercase">
 						{formatAudioStatusLabel(radio.power, radio.audioState)}
 					</span>
+					{#if radio.ttsStatus === 'fallback'}
+						<span
+							class="rounded border border-[var(--cr-accent)] bg-[var(--cr-accent)] px-1.5 py-0.5 text-[10px] font-bold text-white uppercase"
+							title="Voice narration could not be fetched — showing transcript/static instead"
+						>
+							⚠ Voice wire down — transcript
+						</span>
+					{/if}
 				</div>
 				<h3 class="mt-1 text-lg font-semibold leading-snug">
 					{radio.currentSegment.title}

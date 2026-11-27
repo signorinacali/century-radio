@@ -752,6 +752,9 @@ class RadioStore {
 
 		this.ttsStatus = 'fallback';
 		this.audioState = 'fallback';
+		console.warn(
+			`[century-radio] TTS narration unavailable for segment ${seg.id} — degrading to transcript/static mode`
+		);
 		this.maybeSpeakFallback(seg);
 	}
 

@@ -644,7 +644,10 @@ export class CenturyAudioGraph {
 			let audioBuffer = this.decodedCache.get(url);
 			if (!audioBuffer) {
 				const res = await fetch(url, { signal: controller.signal });
-				if (!res.ok) return false;
+				if (!res.ok) {
+					console.warn(`[century-radio] audio fetch failed: HTTP ${res.status} for ${url}`);
+					return false;
+				}
 				const arrayBuf = await res.arrayBuffer();
 				if (controller.signal.aborted || !this.ctx || token !== this.playbackToken) return false;
 
@@ -679,7 +682,13 @@ export class CenturyAudioGraph {
 			source.start(0, startOffset);
 			this.currentAudioSource = source;
 			return true;
-		} catch {
+		} catch (err) {
+			if (!controller.signal.aborted) {
+				console.warn(
+					`[century-radio] audio playback failed for ${url}:`,
+					err instanceof Error ? err.message : err
+				);
+			}
 			return false;
 		}
 	}

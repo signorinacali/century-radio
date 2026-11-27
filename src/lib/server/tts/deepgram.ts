@@ -1,7 +1,14 @@
 import { env } from '$env/dynamic/private';
 import type { SegmentType } from '$lib/types/broadcast';
 
-const MAX_CHUNK_CHARS = 340;
+// Deepgram accepts roughly 2000 chars per speak request; most broadcast segments
+// now fit into a single request instead of many small ones.
+const MAX_CHUNK_CHARS = 1900;
+
+const PER_CHUNK_TIMEOUT_MS = 20000;
+// Total wall-clock budget for one synthesis call so a single hung chunk cannot
+// consume the whole serverless function budget (Vercel maxDuration is 60s here).
+const DEFAULT_SYNTHESIS_DEADLINE_MS = 50000;
 
 export const VOICE_APOLLO = 'aura-2-apollo-en';
 export const VOICE_ORION = 'aura-2-orion-en';
@@ -259,12 +266,44 @@ async function pMap<T, R>(
 
 class NonRetryableTtsError extends Error {}
 
+/** AbortSignal.timeout / deadline aborts are never retried — waiting longer cannot help. */
+function isAbortError(err: unknown): boolean {
+	return err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+}
+
+function combineSignals(signals: AbortSignal[]): AbortSignal {
+	if (signals.length === 1) return signals[0];
+	if (typeof AbortSignal.any === 'function') return AbortSignal.any(signals);
+	const controller = new AbortController();
+	for (const signal of signals) {
+		if (signal.aborted) {
+			controller.abort(signal.reason);
+			return controller.signal;
+		}
+		signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
+	}
+	return controller.signal;
+}
+
+interface FetchChunkOptions {
+	deadlineAt: number;
+}
+
 async function fetchDeepgramChunk(
 	chunk: string,
 	model: string,
 	apiKey: string,
+	opts: FetchChunkOptions,
 	retryCount = 0
 ): Promise<Uint8Array> {
+	const remainingMs = opts.deadlineAt - Date.now();
+	if (remainingMs <= 0) {
+		throw new Error('TTS synthesis deadline exceeded before chunk request');
+	}
+	// Per-request timeout never exceeds the remaining total synthesis budget.
+	const timeoutMs = Math.min(PER_CHUNK_TIMEOUT_MS, Math.max(1000, remainingMs));
+	const signal = combineSignals([AbortSignal.timeout(timeoutMs)]);
+
 	try {
 		const res = await fetch(
 			`https://api.deepgram.com/v1/speak?model=${encodeURIComponent(model)}&encoding=mp3`,
@@ -275,15 +314,16 @@ async function fetchDeepgramChunk(
 					'Content-Type': 'application/json'
 				},
 				body: JSON.stringify({ text: chunk }),
-				signal: AbortSignal.timeout(20000)
+				signal
 			}
 		);
 
 		if (!res.ok) {
 			const errText = await res.text().catch(() => '');
+			// Only transient server-side statuses are worth retrying.
 			if ((res.status === 429 || res.status >= 500) && retryCount < 2) {
 				await new Promise((r) => setTimeout(r, 600 * (retryCount + 1)));
-				return fetchDeepgramChunk(chunk, model, apiKey, retryCount + 1);
+				return fetchDeepgramChunk(chunk, model, apiKey, opts, retryCount + 1);
 			}
 			const msg = `Deepgram TTS failed (${res.status}): ${errText.slice(0, 200)}`;
 			if (res.status >= 400 && res.status < 500 && res.status !== 429) {
@@ -294,12 +334,15 @@ async function fetchDeepgramChunk(
 
 		return new Uint8Array(await res.arrayBuffer());
 	} catch (err) {
-		if (err instanceof NonRetryableTtsError) {
+		if (err instanceof NonRetryableTtsError || isAbortError(err)) {
 			throw err;
+		}
+		if (Date.now() >= opts.deadlineAt) {
+			throw new Error('TTS synthesis deadline exceeded');
 		}
 		if (retryCount < 2) {
 			await new Promise((r) => setTimeout(r, 600 * (retryCount + 1)));
-			return fetchDeepgramChunk(chunk, model, apiKey, retryCount + 1);
+			return fetchDeepgramChunk(chunk, model, apiKey, opts, retryCount + 1);
 		}
 		throw err;
 	}
@@ -320,7 +363,8 @@ function concatMp3Buffers(buffers: Uint8Array[]): Uint8Array {
 
 export async function synthesizeDeepgramSpeech(
 	text: string,
-	model = VOICE_APOLLO
+	model = VOICE_APOLLO,
+	deadlineAt = Date.now() + DEFAULT_SYNTHESIS_DEADLINE_MS
 ): Promise<Uint8Array> {
 	const apiKey = env.DEEPGRAM_API_KEY?.trim() || process.env.DEEPGRAM_API_KEY?.trim();
 	if (!apiKey) {
@@ -332,13 +376,18 @@ export async function synthesizeDeepgramSpeech(
 		return new Uint8Array(0);
 	}
 
-	const buffers = await pMap(chunks, (chunk) => fetchDeepgramChunk(chunk, model, apiKey), 5);
+	const buffers = await pMap(
+		chunks,
+		(chunk) => fetchDeepgramChunk(chunk, model, apiKey, { deadlineAt }),
+		5
+	);
 	return concatMp3Buffers(buffers);
 }
 
 export async function synthesizeBroadcastScript(
 	scriptText: string,
-	defaultVoice = VOICE_APOLLO
+	defaultVoice = VOICE_APOLLO,
+	deadlineAt = Date.now() + DEFAULT_SYNTHESIS_DEADLINE_MS
 ): Promise<Uint8Array> {
 	const apiKey = env.DEEPGRAM_API_KEY?.trim() || process.env.DEEPGRAM_API_KEY?.trim();
 	if (!apiKey) {
@@ -359,7 +408,7 @@ export async function synthesizeBroadcastScript(
 
 	const buffers = await pMap(
 		items,
-		(item) => fetchDeepgramChunk(item.text, item.voiceModel, apiKey),
+		(item) => fetchDeepgramChunk(item.text, item.voiceModel, apiKey, { deadlineAt }),
 		5
 	);
 	return concatMp3Buffers(buffers);
