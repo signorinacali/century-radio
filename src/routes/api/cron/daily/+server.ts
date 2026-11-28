@@ -3,6 +3,7 @@ import type { Config } from '@sveltejs/adapter-vercel';
 import { json } from '@sveltejs/kit';
 import { computeCenturyDate } from '$lib/data/sampleBroadcast';
 import { getOrCreateBroadcastDay } from '$lib/server/broadcastService';
+import { getLastBlobError } from '$lib/server/cache/blobCache';
 import { prewarmTtsForStations } from '$lib/server/tts/prewarm';
 import type { StationId } from '$lib/types/broadcast';
 import type { RequestHandler } from './$types';
@@ -58,6 +59,6 @@ export const GET: RequestHandler = async ({ request, url }) => {
 		ok: true,
 		prewarmed,
 		tts: ttsSummary,
-		ttsDetail: url.searchParams.has('debug') ? ttsResults : undefined
+		ttsDetail: url.searchParams.has('debug') ? { results: ttsResults, lastBlobError: getLastBlobError() } : undefined
 	});
 };
