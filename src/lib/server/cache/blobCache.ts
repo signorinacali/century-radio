@@ -45,6 +45,7 @@ export async function setCachedJson<T>(key: string, value: T): Promise<void> {
 			access: 'private',
 			contentType: 'application/json',
 			addRandomSuffix: false,
+			allowOverwrite: true,
 			token: env.BLOB_READ_WRITE_TOKEN
 		});
 	} catch (err) {
@@ -81,6 +82,7 @@ export async function setCachedAudio(key: string, bytes: Uint8Array, contentType
 			access: 'private',
 			contentType,
 			addRandomSuffix: false,
+			allowOverwrite: true,
 			token: env.BLOB_READ_WRITE_TOKEN
 		});
 	} catch (err) {

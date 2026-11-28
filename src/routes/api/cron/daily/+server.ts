@@ -27,6 +27,7 @@ export const GET: RequestHandler = async ({ request, url }) => {
 	// Pre-warm TTS first: cached broadcast days are cheap, and their synthesized
 	// audio persists in Blob even if a later cold broadcast generation times out.
 	const ttsResults = await prewarmTtsForStations(dates, stations, 40000);
+	const blobErrorAfterPrewarm = getLastBlobError();
 
 	const ttsSummary = {
 		synthesized: 0,
@@ -59,6 +60,8 @@ export const GET: RequestHandler = async ({ request, url }) => {
 		ok: true,
 		prewarmed,
 		tts: ttsSummary,
-		ttsDetail: url.searchParams.has('debug') ? { results: ttsResults, lastBlobError: getLastBlobError() } : undefined
+		ttsDetail: url.searchParams.has('debug')
+			? { results: ttsResults, blobErrorAfterPrewarm, lastBlobError: getLastBlobError() }
+			: undefined
 	});
 };
