@@ -1,5 +1,5 @@
 import { env } from '$env/dynamic/private';
-import { head, put } from '@vercel/blob';
+import { get, put } from '@vercel/blob';
 
 const memoryJsonCache = new Map<string, string>();
 const memoryBinaryCache = new Map<string, Uint8Array>();
@@ -22,11 +22,14 @@ export async function getCachedJson<T>(key: string): Promise<T | null> {
 	if (!hasBlobToken()) return null;
 
 	try {
-		const meta = await head(key, { token: env.BLOB_READ_WRITE_TOKEN });
-		// Private stores: only the signed downloadUrl is fetchable without auth headers.
-		const res = await fetch(meta.downloadUrl ?? meta.url, { signal: AbortSignal.timeout(30000) });
-		if (!res.ok) { lastBlobError = `blob fetch HTTP ${res.status} for ${key}`; return null; }
-		const text = await res.text();
+		// Private store: get() attaches the read-write token, head()+plain fetch gets 403.
+		const result = await get(key, {
+			access: 'private',
+			token: env.BLOB_READ_WRITE_TOKEN,
+			abortSignal: AbortSignal.timeout(30000)
+		});
+		if (!result) return null;
+		const text = await result.blob.text();
 		memoryJsonCache.set(key, text);
 		return JSON.parse(text) as T;
 	} catch (err) {
@@ -60,11 +63,14 @@ export async function getCachedAudio(key: string): Promise<Uint8Array | null> {
 	if (!hasBlobToken()) return null;
 
 	try {
-		const meta = await head(key, { token: env.BLOB_READ_WRITE_TOKEN });
-		// Private stores: only the signed downloadUrl is fetchable without auth headers.
-		const res = await fetch(meta.downloadUrl ?? meta.url, { signal: AbortSignal.timeout(30000) });
-		if (!res.ok) { lastBlobError = `blob fetch HTTP ${res.status} for ${key}`; return null; }
-		const bytes = new Uint8Array(await res.arrayBuffer());
+		// Private store: get() attaches the read-write token, head()+plain fetch gets 403.
+		const result = await get(key, {
+			access: 'private',
+			token: env.BLOB_READ_WRITE_TOKEN,
+			abortSignal: AbortSignal.timeout(30000)
+		});
+		if (!result) return null;
+		const bytes = new Uint8Array(await result.blob.arrayBuffer());
 		memoryBinaryCache.set(key, bytes);
 		return bytes;
 	} catch (err) {
