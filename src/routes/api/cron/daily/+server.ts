@@ -11,7 +11,7 @@ export const config: Config = {
 	maxDuration: 60
 };
 
-export const GET: RequestHandler = async ({ request }) => {
+export const GET: RequestHandler = async ({ request, url }) => {
 	const secret = env.CRON_SECRET?.trim();
 	if (secret) {
 		const auth = request.headers.get('authorization');
@@ -57,6 +57,7 @@ export const GET: RequestHandler = async ({ request }) => {
 	return json({
 		ok: true,
 		prewarmed,
-		tts: ttsSummary
+		tts: ttsSummary,
+		ttsDetail: url.searchParams.has('debug') ? ttsResults : undefined
 	});
 };
