@@ -25,7 +25,7 @@ export async function getCachedJson<T>(key: string): Promise<T | null> {
 		const meta = await head(key, { token: env.BLOB_READ_WRITE_TOKEN });
 		// Private stores: only the signed downloadUrl is fetchable without auth headers.
 		const res = await fetch(meta.downloadUrl ?? meta.url, { signal: AbortSignal.timeout(30000) });
-		if (!res.ok) return null;
+		if (!res.ok) { lastBlobError = `blob fetch HTTP ${res.status} for ${key}`; return null; }
 		const text = await res.text();
 		memoryJsonCache.set(key, text);
 		return JSON.parse(text) as T;
@@ -63,7 +63,7 @@ export async function getCachedAudio(key: string): Promise<Uint8Array | null> {
 		const meta = await head(key, { token: env.BLOB_READ_WRITE_TOKEN });
 		// Private stores: only the signed downloadUrl is fetchable without auth headers.
 		const res = await fetch(meta.downloadUrl ?? meta.url, { signal: AbortSignal.timeout(30000) });
-		if (!res.ok) return null;
+		if (!res.ok) { lastBlobError = `blob fetch HTTP ${res.status} for ${key}`; return null; }
 		const bytes = new Uint8Array(await res.arrayBuffer());
 		memoryBinaryCache.set(key, bytes);
 		return bytes;
