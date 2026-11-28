@@ -1,9 +1,11 @@
 import { env } from '$env/dynamic/private';
 import type { SegmentType } from '$lib/types/broadcast';
 
-// Deepgram accepts roughly 2000 chars per speak request; most broadcast segments
-// now fit into a single request instead of many small ones.
-const MAX_CHUNK_CHARS = 1900;
+// Deepgram accepts ~2000 chars per request, but measured Vercel -> Deepgram
+// latency scales with chunk size (354 chars ~5s, 838 chars ~18s, 1581 chars
+// >45s), so oversized single chunks reliably blow the timeout. 1000-char
+// chunks parallelize via pMap and finish whole segments well inside budget.
+const MAX_CHUNK_CHARS = 1000;
 
 // Vercel -> Deepgram p95 latency is well above 20s for full-size chunks, so a
 // short per-chunk timeout kills slow-but-alive requests. The cap below stays
