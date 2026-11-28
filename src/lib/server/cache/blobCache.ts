@@ -17,7 +17,7 @@ export async function getCachedJson<T>(key: string): Promise<T | null> {
 
 	try {
 		const meta = await head(key, { token: env.BLOB_READ_WRITE_TOKEN });
-		const res = await fetch(meta.url, { signal: AbortSignal.timeout(15000) });
+		const res = await fetch(meta.url, { signal: AbortSignal.timeout(30000) });
 		if (!res.ok) return null;
 		const text = await res.text();
 		memoryJsonCache.set(key, text);
@@ -51,7 +51,7 @@ export async function getCachedAudio(key: string): Promise<Uint8Array | null> {
 
 	try {
 		const meta = await head(key, { token: env.BLOB_READ_WRITE_TOKEN });
-		const res = await fetch(meta.url, { signal: AbortSignal.timeout(15000) });
+		const res = await fetch(meta.url, { signal: AbortSignal.timeout(30000) });
 		if (!res.ok) return null;
 		const bytes = new Uint8Array(await res.arrayBuffer());
 		memoryBinaryCache.set(key, bytes);
