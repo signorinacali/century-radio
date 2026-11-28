@@ -29,7 +29,7 @@ export async function getCachedJson<T>(key: string): Promise<T | null> {
 			abortSignal: AbortSignal.timeout(30000)
 		});
 		if (!result) return null;
-		const text = await result.blob.text();
+		const text = await new Response(result.stream).text();
 		memoryJsonCache.set(key, text);
 		return JSON.parse(text) as T;
 	} catch (err) {
@@ -70,7 +70,7 @@ export async function getCachedAudio(key: string): Promise<Uint8Array | null> {
 			abortSignal: AbortSignal.timeout(30000)
 		});
 		if (!result) return null;
-		const bytes = new Uint8Array(await result.blob.arrayBuffer());
+		const bytes = new Uint8Array(await new Response(result.stream).arrayBuffer());
 		memoryBinaryCache.set(key, bytes);
 		return bytes;
 	} catch (err) {
