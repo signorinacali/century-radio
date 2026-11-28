@@ -5,7 +5,7 @@ const memoryJsonCache = new Map<string, string>();
 const memoryBinaryCache = new Map<string, Uint8Array>();
 
 export function hasBlobToken(): boolean {
-	return Boolean(env.BLOB_READ_WRITE_TOKEN?.trim());
+	return Boolean(env.BLOB_READ_WRITE_TOKEN?.trim() || process.env.BLOB_READ_WRITE_TOKEN?.trim());
 }
 
 export async function getCachedJson<T>(key: string): Promise<T | null> {

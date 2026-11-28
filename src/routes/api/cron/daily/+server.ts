@@ -23,15 +23,9 @@ export const GET: RequestHandler = async ({ request }) => {
 	const dates = [computeCenturyDate(0, 100), computeCenturyDate(1, 100)];
 	const stations: StationId[] = ['wcrn', 'wgn'];
 
-	const [todayWcrn, todayWgn, tomorrowWcrn, tomorrowWgn] = await Promise.all([
-		getOrCreateBroadcastDay(dates[0], stations[0]),
-		getOrCreateBroadcastDay(dates[0], stations[1]),
-		getOrCreateBroadcastDay(dates[1], stations[0]),
-		getOrCreateBroadcastDay(dates[1], stations[1])
-	]);
-
-	// Pre-synthesize TTS narration into the Blob cache so first tune-in is instant.
-	const ttsResults = await prewarmTtsForStations(dates, stations);
+	// Pre-warm TTS first: cached broadcast days are cheap, and their synthesized
+	// audio persists in Blob even if a later cold broadcast generation times out.
+	const ttsResults = await prewarmTtsForStations(dates, stations, 40000);
 
 	const ttsSummary = {
 		synthesized: 0,
@@ -49,14 +43,20 @@ export const GET: RequestHandler = async ({ request }) => {
 		if (r.reason && !ttsSummary.reasons.includes(r.reason)) ttsSummary.reasons.push(r.reason);
 	}
 
+	// Generate today's + tomorrow's broadcasts. allSettled so one slow cold day
+	// does not fail the whole run; whatever finished is already persisted in Blob.
+	const generated = await Promise.allSettled(
+		dates.flatMap((date) => stations.map((station) => getOrCreateBroadcastDay(date, station)))
+	);
+	const prewarmed = generated.map((r, i) => {
+		const date = dates[Math.floor(i / stations.length)];
+		const station = stations[i % stations.length];
+		return r.status === 'fulfilled' ? `${r.value.stationId}:${r.value.id}` : `${station}:${date}(failed)`;
+	});
+
 	return json({
 		ok: true,
-		prewarmed: [
-			`${todayWcrn.stationId}:${todayWcrn.id}`,
-			`${todayWgn.stationId}:${todayWgn.id}`,
-			`${tomorrowWcrn.stationId}:${tomorrowWcrn.id}`,
-			`${tomorrowWgn.stationId}:${tomorrowWgn.id}`
-		],
+		prewarmed,
 		tts: ttsSummary
 	});
 };

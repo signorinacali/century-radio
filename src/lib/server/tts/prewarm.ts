@@ -1,5 +1,9 @@
-import { getOrCreateBroadcastDay, normalizeStationId } from '$lib/server/broadcastService';
-import { getCachedAudio, hasBlobToken, setCachedAudio } from '$lib/server/cache/blobCache';
+import {
+	buildBroadcastCacheKey,
+	getOrCreateBroadcastDay,
+	normalizeStationId
+} from '$lib/server/broadcastService';
+import { getCachedAudio, getCachedJson, hasBlobToken, setCachedAudio } from '$lib/server/cache/blobCache';
 import {
 	synthesizeBroadcastScript,
 	synthesizeDeepgramSpeech,
@@ -146,7 +150,7 @@ export interface PrewarmItemResult {
 
 export interface PrewarmDayResult {
 	ok: boolean;
-	reason?: 'no_blob_token';
+	reason?: 'no_blob_token' | 'no_broadcast';
 	incomplete: boolean;
 	items: PrewarmItemResult[];
 	synthesized: number;
@@ -178,7 +182,24 @@ export async function prewarmBroadcastDayTts(
 		};
 	}
 
-	const day = await getOrCreateBroadcastDay(isoDate, stationId);
+	// Never trigger a cold broadcast generation (ingest + LLM) from the pre-warm:
+	// it can exceed the 60s function budget and would starve the TTS work behind it.
+	// If the day is not cached yet, skip it; a later run picks it up once it exists.
+	const station = normalizeStationId(stationId);
+	const cachedDay = await getCachedJson<BroadcastDay>(buildBroadcastCacheKey(isoDate, station));
+	if (!cachedDay) {
+		return {
+			ok: true,
+			reason: 'no_broadcast',
+			incomplete: false,
+			items: [],
+			synthesized: 0,
+			cached: 0,
+			failed: 0
+		};
+	}
+
+	const day = cachedDay;
 	const requests = listTtsRequestsForDay(day);
 
 	const items: PrewarmItemResult[] = [];

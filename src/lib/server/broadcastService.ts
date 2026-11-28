@@ -13,12 +13,16 @@ export function normalizeStationId(value: string | null | undefined): StationId 
 	return value === 'wgn' ? 'wgn' : 'wcrn';
 }
 
+export function buildBroadcastCacheKey(isoDate: string, stationId: StationId = 'wcrn'): string {
+	return `broadcasts/${normalizeStationId(stationId)}/${isoDate}.v3.json`;
+}
+
 export async function getOrCreateBroadcastDay(
 	isoDate: string,
 	stationId: StationId = 'wcrn'
 ): Promise<BroadcastDay> {
 	const station = normalizeStationId(stationId);
-	const cacheKey = `broadcasts/${station}/${isoDate}.v3.json`;
+	const cacheKey = buildBroadcastCacheKey(isoDate, station);
 	const cached = await getCachedJson<BroadcastDay>(cacheKey);
 	if (cached) {
 		return cached;

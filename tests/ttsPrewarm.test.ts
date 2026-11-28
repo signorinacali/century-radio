@@ -112,4 +112,20 @@ describe('TTS pre-warm', () => {
 		expect(result.failed).toBe(0);
 		expect(result.incomplete).toBe(false);
 	});
+
+	it('skips with reason no_broadcast instead of triggering cold generation when the day is not cached', async () => {
+		// Any token value works: the broadcast cache lookup fails (uncached key),
+		// and pre-warm must return without calling getOrCreateBroadcastDay.
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-token-unused-for-uncached-key';
+
+		const result = await prewarmBroadcastDayTts('1926-07-19', 'wcrn');
+
+		expect(result.ok).toBe(true);
+		expect(result.reason).toBe('no_broadcast');
+		expect(result.items).toEqual([]);
+		expect(result.synthesized).toBe(0);
+		expect(result.failed).toBe(0);
+
+		delete process.env.BLOB_READ_WRITE_TOKEN;
+	});
 });
