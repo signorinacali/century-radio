@@ -5,7 +5,10 @@ import type { SegmentType } from '$lib/types/broadcast';
 // now fit into a single request instead of many small ones.
 const MAX_CHUNK_CHARS = 1900;
 
-const PER_CHUNK_TIMEOUT_MS = 20000;
+// Vercel -> Deepgram p95 latency is well above 20s for full-size chunks, so a
+// short per-chunk timeout kills slow-but-alive requests. The cap below stays
+// inside the total synthesis deadline, and timeouts are still never retried.
+const PER_CHUNK_TIMEOUT_MS = 45000;
 // Total wall-clock budget for one synthesis call so a single hung chunk cannot
 // consume the whole serverless function budget (Vercel maxDuration is 60s here).
 const DEFAULT_SYNTHESIS_DEADLINE_MS = 50000;
