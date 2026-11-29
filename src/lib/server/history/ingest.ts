@@ -181,5 +181,8 @@ export async function ingestHistoricalFacts(isoDate: string): Promise<IngestedFa
 		}
 	}
 
-	return result.slice(0, 22);
+	// Cap high enough that the European exact-day facts (step 2b) survive the
+	// slice — they enrich the LLM prompt even though the deterministic fallback
+	// only consumes the first few English-first facts.
+	return result.slice(0, 30);
 }
