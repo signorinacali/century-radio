@@ -22,7 +22,7 @@ export const GET: RequestHandler = async ({ request, url }) => {
 	}
 
 	const dates = [computeCenturyDate(0, 100), computeCenturyDate(1, 100)];
-	const stations: StationId[] = ['wcrn', 'wgn'];
+	const stations: StationId[] = ['wcrn', 'wgn', '2lo'];
 
 	// Pre-warm TTS first: cached broadcast days are cheap, and their synthesized
 	// audio persists in Blob even if a later cold broadcast generation times out.

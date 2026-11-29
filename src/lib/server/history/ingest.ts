@@ -1,3 +1,4 @@
+import { fetchEuropeanFacts } from './europeanSources';
 import { fetchPeriodContext } from './periodContext';
 import { fetchVintageChronicles } from './vintageChronicles';
 import { fetchWikiChronicle } from './wikiChronicle';
@@ -110,10 +111,11 @@ const CURATED_1920S_BACKSTOP: IngestedFact[] = [
 ];
 
 export async function ingestHistoricalFacts(isoDate: string): Promise<IngestedFact[]> {
-	const [chronicleFacts, onThisDayFacts, yearContextFacts] = await Promise.all([
+	const [chronicleFacts, onThisDayFacts, yearContextFacts, europeanFacts] = await Promise.all([
 		fetchWikiChronicle(isoDate).catch(() => []),
 		fetchWikimediaOnThisDay(isoDate).catch(() => []),
-		fetchWikiYearContext(isoDate).catch(() => [])
+		fetchWikiYearContext(isoDate).catch(() => []),
+		fetchEuropeanFacts(isoDate).catch(() => [])
 	]);
 
 	const seenTexts = new Set<string>();
@@ -133,6 +135,12 @@ export async function ingestHistoricalFacts(isoDate: string): Promise<IngestedFa
 
 	// 2. Exact-day Wikimedia On This Day matches
 	for (const f of onThisDayFacts.filter((x) => x.kind === 'event' || x.kind === 'death')) {
+		addFact(f);
+	}
+
+	// 2b. European exact-day facts (de/fr/nl Wikipedia day pages) — lower priority
+	// than English wire copy so the deterministic fallback stays English-first.
+	for (const f of europeanFacts) {
 		addFact(f);
 	}
 

@@ -31,6 +31,10 @@ interface StationMeta {
 	wavelengthMeters: number;
 	studioDesc: string;
 	concertHallName: string;
+	/** Licensing body named in the sign-on, per the station's 1926 jurisdiction. */
+	licensingAuthority: string;
+	/** Regional origin preferred when picking 78rpm records. */
+	preferredTrackRegion: 'us' | 'eu';
 }
 
 const STATION_META: Record<StationId, StationMeta> = {
@@ -41,7 +45,9 @@ const STATION_META: Record<StationId, StationMeta> = {
 		frequencyKHz: 710,
 		wavelengthMeters: 422.3,
 		studioDesc: 'studios high above Fifth Avenue in Manhattan',
-		concertHallName: 'Waldorf-Astoria Grand Ballroom Orchestra Hour'
+		concertHallName: 'Waldorf-Astoria Grand Ballroom Orchestra Hour',
+		licensingAuthority: 'the Federal Department of Commerce',
+		preferredTrackRegion: 'us'
 	},
 	wgn: {
 		stationId: 'wgn',
@@ -50,7 +56,20 @@ const STATION_META: Record<StationId, StationMeta> = {
 		frequencyKHz: 870,
 		wavelengthMeters: 344.6,
 		studioDesc: 'studios atop the Tribune Tower overlooking Michigan Avenue in Chicago',
-		concertHallName: 'Drake Hotel Concert Ballroom Orchestra'
+		concertHallName: 'Drake Hotel Concert Ballroom Orchestra',
+		licensingAuthority: 'the Federal Department of Commerce',
+		preferredTrackRegion: 'us'
+	},
+	'2lo': {
+		stationId: '2lo',
+		callsign: '2LO',
+		location: 'London, England',
+		frequencyKHz: 830,
+		wavelengthMeters: 361.4,
+		studioDesc: 'the Marconi transmitter hall at Savoy Hill, Adelphi, overlooking the Thames',
+		concertHallName: 'Queen’s Hall Promenade Concert relay',
+		licensingAuthority: 'the Postmaster General under the British Broadcasting Company licence',
+		preferredTrackRegion: 'eu'
 	}
 };
 
@@ -291,7 +310,8 @@ export function buildDeterministicBroadcast(
 			desiredMoods,
 			`${isoDate}-${station.stationId}-${id}`,
 			usedTrackIds,
-			preferredCategory
+			preferredCategory,
+			station.preferredTrackRegion
 		);
 		usedTrackIds.add(track.identifier);
 
@@ -341,13 +361,13 @@ export function buildDeterministicBroadcast(
 		'STATION_ID',
 		`${station.callsign} Sign-On & Evening Program Preview`,
 		'Station Sign-On',
-		`Good evening, ladies and gentlemen across the listening audience. This is ${station.callsign}, broadcasting by authority of the Federal Department of Commerce on ${station.frequencyKHz} kilocycles, or ${station.wavelengthMeters} meters on your dial.\n\nFrom our ${station.studioDesc}, we welcome your parlor to our continuous evening edition for ${longDate}.\n\nTonight’s schedule brings our lead wire coverage concerning ${leadHeadlineSnippet}, alongside authentic seventy-eight rpm recordings from the Great Seventy-Eight library, our Variety and Vaudeville Half-Hour, closing market quotations, an original multi-voice radio play from the Mystery Playhouse, and the evening Weather Bureau bulletin.`,
+		`Good evening, ladies and gentlemen across the listening audience. This is ${station.callsign}, broadcasting by authority of ${station.licensingAuthority} on ${station.frequencyKHz} kilocycles, or ${station.wavelengthMeters} meters on your dial.\n\nFrom our ${station.studioDesc}, we welcome your parlor to our continuous evening edition for ${longDate}.\n\nTonight’s schedule brings our lead wire coverage concerning ${leadHeadlineSnippet}, alongside authentic seventy-eight rpm recordings from the Great Seventy-Eight library, our Variety and Vaudeville Half-Hour, closing market quotations, an original multi-voice radio play from the Mystery Playhouse, and the evening Weather Bureau bulletin.`,
 		['fireside'],
 		['culture'],
 		[
 			{
 				provider: 'curated_archive',
-				title: `Department of Commerce ${station.frequencyKHz} kHz Assignment (${station.location})`,
+				title: `${station.stationId === '2lo' ? 'Postmaster General’s Broadcasting Licence' : 'Department of Commerce'} ${station.frequencyKHz} kHz Assignment (${station.location})`,
 				originalDate: isoDate
 			}
 		]
@@ -438,8 +458,14 @@ export function buildDeterministicBroadcast(
 		'MARKET_REPORT',
 		station.stationId === 'wgn'
 			? 'Chicago Board of Trade & LaSalle St. Closing Ticker'
-			: 'Wall Street & Curb Exchange Closing Ticker',
-		station.stationId === 'wgn' ? 'LaSalle St. Grain & Stock Desk' : 'Wall Street Closing Bell',
+			: station.stationId === '2lo'
+				? 'London Stock Exchange & Baltic Exchange Closing Gong'
+				: 'Wall Street & Curb Exchange Closing Ticker',
+		station.stationId === 'wgn'
+			? 'LaSalle St. Grain & Stock Desk'
+			: station.stationId === '2lo'
+				? 'Threadneedle St. City Desk'
+				: 'Wall Street Closing Bell',
 		buildMarketReport(isoDate, station.stationId, commerceFact),
 		['upbeat'],
 		['commerce'],
@@ -450,7 +476,9 @@ export function buildDeterministicBroadcast(
 				title:
 					station.stationId === 'wgn'
 						? 'Chicago Board of Trade Closing Quotations Archive'
-						: 'New York Financial Chronicle Closing Tape',
+						: station.stationId === '2lo'
+							? 'London Stock Exchange Official List Closing Quotations'
+							: 'New York Financial Chronicle Closing Tape',
 				originalDate: isoDate
 			}
 		]
@@ -579,7 +607,11 @@ export function buildDeterministicBroadcast(
 	pushSpoken(
 		'seg-14-sports',
 		'SPORTS_ROUNDUP',
-		station.stationId === 'wgn' ? 'Midwest Sports Desk & Loop Stage Review' : 'Sporting Arena & Broadway Marquee Wire',
+		station.stationId === 'wgn'
+			? 'Midwest Sports Desk & Loop Stage Review'
+			: station.stationId === '2lo'
+				? 'British Sporting Life & West End Stage Wire'
+				: 'Sporting Arena & Broadway Marquee Wire',
 		'Sports & Stage Wire',
 		`${seasonalSports}${sportsFactLine}`,
 		['upbeat', 'jazz'],
@@ -641,8 +673,10 @@ export function buildDeterministicBroadcast(
 		'WEATHER_REPORT',
 		station.stationId === 'wgn'
 			? 'U.S. Weather Bureau Great Lakes & Prairie Forecast'
-			: 'U.S. Weather Bureau Atlantic Seaboard & Harbor Forecast',
-		'U.S. Weather Bureau',
+			: station.stationId === '2lo'
+				? 'Met Office British Isles & North Sea Forecast'
+				: 'U.S. Weather Bureau Atlantic Seaboard & Harbor Forecast',
+		station.stationId === '2lo' ? 'Meteorological Office, London' : 'U.S. Weather Bureau',
 		buildSeasonalWeatherReport(isoDate, station.stationId),
 		['solemn'],
 		['weather'],
@@ -899,7 +933,14 @@ function materializeGeneratedBroadcast(
 		const moodTags = seg.moodTags.slice(0, 2);
 		const preferredCat = pickCategoryForSegment(seg.type, idx);
 		const track = isArchive
-			? pickTrackForBroadcast(targetYear, moodTags, `${isoDate}-${station.stationId}-${id}`, usedTrackIds, preferredCat)
+			? pickTrackForBroadcast(
+					targetYear,
+					moodTags,
+					`${isoDate}-${station.stationId}-${id}`,
+					usedTrackIds,
+					preferredCat,
+					station.preferredTrackRegion
+				)
 			: null;
 		if (track) usedTrackIds.add(track.identifier);
 
@@ -1041,7 +1082,7 @@ Include this complete station broadcast sequence:
 4. FEATURE_STORY: Special Correspondent narrative exploring the human drama behind today's biggest story.
 5. VINTAGE_AD: Authentic ${targetYear} sponsor commercial with period pricing.
 6. VARIETY_HOUR: Provide introText introducing a classic 1920s comedy/vaudeville 78rpm record.
-7. MARKET_REPORT: ${station.stationId === 'wgn' ? 'Chicago Board of Trade grain/livestock & LaSalle St. closing stocks' : 'Wall Street & Curb Exchange closing stocks, call money & commodities'}.
+7. MARKET_REPORT: ${station.stationId === 'wgn' ? 'Chicago Board of Trade grain/livestock & LaSalle St. closing stocks' : station.stationId === '2lo' ? 'London Stock Exchange & Baltic Exchange closing quotations' : 'Wall Street & Curb Exchange closing stocks, call money & commodities'}.
 8. MUSIC_INTERLUDE: Provide introText for a hot jazz 78rpm interlude.
 9. NEWS_BULLETIN: Developing telegraph dispatches from the past 48 hours.
 10. SCIENCE_AND_AVIATION: ${targetYear} aviation, airmail beacons, radio engineering, or science news.

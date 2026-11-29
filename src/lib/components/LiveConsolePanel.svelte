@@ -277,7 +277,7 @@
 
 		{#if !isBroadcastLocked && radio.signalLock.signalStrength < 0.4}
 			<div class="mt-3 rounded-lg border border-amber-600/30 bg-amber-500/10 px-3 py-2 font-mono text-xs text-[var(--cr-muted)]">
-				Inter-carrier static at {Math.round(radio.frequencyKHz)} kHz — tune to 710 kHz (WCRN-AM) or 870 kHz (WGN-MIDWEST) for clear broadcast reception.
+				Inter-carrier static at {Math.round(radio.frequencyKHz)} kHz — tune to 710 kHz (WCRN-AM), 830 kHz (2LO London) or 870 kHz (WGN-MIDWEST) for clear broadcast reception.
 			</div>
 		{/if}
 

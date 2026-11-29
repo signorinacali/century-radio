@@ -27,10 +27,11 @@ export function createSampleBroadcastDay(
 ): BroadcastDay {
 	const longDate = formatCenturyDateLong(targetDate);
 	const isWgn = stationId === 'wgn';
-	const callsign = isWgn ? 'WGN-MIDWEST' : 'WCRN-AM';
-	const location = isWgn ? 'Chicago, IL' : 'New York, NY';
-	const freq = isWgn ? 870 : 710;
-	const wavelength = isWgn ? 344.6 : 422.3;
+	const is2lo = stationId === '2lo';
+	const callsign = isWgn ? 'WGN-MIDWEST' : is2lo ? '2LO' : 'WCRN-AM';
+	const location = isWgn ? 'Chicago, IL' : is2lo ? 'London, England' : 'New York, NY';
+	const freq = isWgn ? 870 : is2lo ? 830 : 710;
+	const wavelength = isWgn ? 344.6 : is2lo ? 361.4 : 422.3;
 
 	const clippings: NewspaperClipping[] = [
 		{
@@ -187,8 +188,14 @@ export function createSampleBroadcastDay(
 				type: 'MARKET_REPORT',
 				title: isWgn
 					? 'Chicago Board of Trade & LaSalle St. Closing Ticker'
-					: 'Wall Street & Curb Exchange Official Closing Ticker',
-				showName: isWgn ? 'LaSalle St. Grain & Stock Desk' : 'Wall Street Closing Bell',
+					: is2lo
+						? 'London Stock Exchange & Baltic Exchange Closing Gong'
+						: 'Wall Street & Curb Exchange Official Closing Ticker',
+				showName: isWgn
+					? 'LaSalle St. Grain & Stock Desk'
+					: is2lo
+						? 'Threadneedle St. City Desk'
+						: 'Wall Street Closing Bell',
 				speakerRole: 'Grant Sterling · Financial Ticker',
 				scheduledOffsetSec: 405,
 				durationSec: 75,
@@ -196,7 +203,9 @@ export function createSampleBroadcastDay(
 				topicTags: ['commerce'],
 				scriptText: isWgn
 					? 'From the LaSalle Street financial desk — The closing bell has rung across the Chicago Board of Trade. December wheat settled at one dollar thirty-seven cents a bushel while Montgomery Ward and Sears Roebuck attracted vigorous institutional buying.'
-					: 'Turning now to our financial desk — The closing gong has sounded across the floor of the New York Stock Exchange. Call money renewed at four and one-half percent, while United States Steel, General Electric, and Radio Corporation of America paced the advance.',
+					: is2lo
+						? 'From the City of London — The closing gong has sounded in the Stock Exchange on Threadneedle Street. Consols firmed fractionally, Malayan tin closed at one hundred nineteen pounds, and wool appraisements held near thirty pence per pound.'
+						: 'Turning now to our financial desk — The closing gong has sounded across the floor of the New York Stock Exchange. Call money renewed at four and one-half percent, while United States Steel, General Electric, and Radio Corporation of America paced the advance.',
 				audio: {
 					sourceType: 'synthesized',
 					url: 'synth://market-report',
@@ -206,7 +215,11 @@ export function createSampleBroadcastDay(
 				sources: [
 					{
 						provider: 'curated_archive',
-						title: isWgn ? 'Chicago Board of Trade Quotations (1926)' : 'New York Financial Chronicle (1926)',
+						title: isWgn
+							? 'Chicago Board of Trade Quotations (1926)'
+							: is2lo
+								? 'London Stock Exchange Official List (1926)'
+								: 'New York Financial Chronicle (1926)',
 						originalDate: targetDate
 					}
 				]
@@ -299,8 +312,10 @@ export function createSampleBroadcastDay(
 				type: 'WEATHER_REPORT',
 				title: isWgn
 					? 'U.S. Weather Bureau Great Lakes Forecast'
-					: 'U.S. Weather Bureau Atlantic Seaboard Forecast',
-				showName: 'U.S. Weather Bureau',
+					: is2lo
+						? 'Met Office British Isles & North Sea Forecast'
+						: 'U.S. Weather Bureau Atlantic Seaboard Forecast',
+				showName: is2lo ? 'Meteorological Office, London' : 'U.S. Weather Bureau',
 				speakerRole: 'Evelyn Shaw · Weather Bureau',
 				scheduledOffsetSec: 695,
 				durationSec: 60,
@@ -308,7 +323,9 @@ export function createSampleBroadcastDay(
 				topicTags: ['weather'],
 				scriptText: isWgn
 					? `Official forecast from the Chicago Weather Bureau for ${longDate}: Clear and brisk across Lake Michigan and northern Illinois, low near thirty-four degrees tonight, moderate northwest breezes across lake shipping lanes.`
-					: `Official forecast from the New York Weather Bureau for ${longDate}: Fair and crisp along the Atlantic Seaboard, thermometer near thirty-six degrees tonight, moderate northwest winds offshore.`,
+					: is2lo
+						? `From the Meteorological Office at South Kensington for ${longDate}: Changeable Atlantic weather over the British Isles, showers clearing after midnight, low near forty degrees, fresh southwesterly winds.`
+						: `Official forecast from the New York Weather Bureau for ${longDate}: Fair and crisp along the Atlantic Seaboard, thermometer near thirty-six degrees tonight, moderate northwest winds offshore.`,
 				audio: {
 					sourceType: 'synthesized',
 					url: 'synth://weather',

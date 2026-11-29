@@ -26,9 +26,22 @@ export function pickTrackForBroadcast(
 	desiredMoods: MoodTag[] = ['jazz'],
 	seed = '1926-11-15',
 	excludeIds?: Set<string>,
-	category?: TrackCategory
+	category?: TrackCategory,
+	preferredRegion?: 'us' | 'eu'
 ): ArchiveTrack {
-	let eligible = getCatalogTracks(targetYear, category);
+	// Region first (over the full year pool), then category within the region,
+	// so a European station never falls back to US pressings just because the
+	// preferred category has no EU match.
+	let basePool = getCatalogTracks(targetYear);
+	if (preferredRegion) {
+		const regional = basePool.filter((t) => (t.region ?? 'us') === preferredRegion);
+		if (regional.length > 0) basePool = regional;
+	}
+	if (category) {
+		const catFiltered = basePool.filter((t) => t.category === category);
+		if (catFiltered.length > 0) basePool = catFiltered;
+	}
+	let eligible = basePool;
 	if (excludeIds && excludeIds.size > 0) {
 		const nonExcluded = eligible.filter((t) => !excludeIds.has(t.identifier));
 		if (nonExcluded.length > 0) {

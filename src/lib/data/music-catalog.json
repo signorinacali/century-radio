@@ -863,5 +863,90 @@
       "fireside"
     ],
     "category": "comedy"
+  },
+  {
+    "identifier": "78_shake-a-little-shoulder_jack-hylton-his-orchestra-ellis_gbia0337294a",
+    "mp3File": "SHAKE A LITTLE SHOULDER - JACK HYLTON & HIS ORCHESTRA.mp3",
+    "title": "Shake a Little Shoulder",
+    "creator": "Jack Hylton & His Orchestra",
+    "year": 1926,
+    "durationSec": 213,
+    "moodTags": [
+      "upbeat",
+      "jazz",
+      "ballroom"
+    ],
+    "category": "ballroom",
+    "region": "eu"
+  },
+  {
+    "identifier": "78_lift-up-your-heads_the-royal-choral-society-royal-albert-hall-orchestra-r-arnold-g_gbia7012204b",
+    "mp3File": "LIFT UP YOUR HEADS - THE ROYAL CHORAL SOCIETY.mp3",
+    "title": "Lift Up Your Heads",
+    "creator": "The Royal Choral Society with Royal Albert Hall Orchestra",
+    "year": 1926,
+    "durationSec": 193,
+    "moodTags": [
+      "solemn",
+      "fireside"
+    ],
+    "category": "classical",
+    "region": "eu"
+  },
+  {
+    "identifier": "78_turkish-patrol_the-band-of-h-m-coldstream-guards-michaelis-lieut-r-g-evans_gbia0124555a",
+    "mp3File": "TURKISH PATROL - The Band of H. M. Coldstream Guards.mp3",
+    "title": "Turkish Patrol",
+    "creator": "The Band of H.M. Coldstream Guards",
+    "year": 1926,
+    "durationSec": 175,
+    "moodTags": [
+      "upbeat",
+      "jazz"
+    ],
+    "category": "ballroom",
+    "region": "eu"
+  },
+  {
+    "identifier": "78_scheherazade-op-35-third-record_the-royal-opera-orchestra-covent-garden-rimsky-kors_gbia3042367a",
+    "mp3File": "Scheherazade-Op - THE ROYAL OPERA ORCHESTRA, COVENT GARDEN.mp3",
+    "title": "Scheherazade, Op. 35 (Third Record)",
+    "creator": "The Royal Opera Orchestra, Covent Garden",
+    "year": 1926,
+    "durationSec": 269,
+    "moodTags": [
+      "solemn",
+      "fireside"
+    ],
+    "category": "classical",
+    "region": "eu"
+  },
+  {
+    "identifier": "78_the-pioneer_arthur-pryors-band-goldman_gbia3033173b",
+    "mp3File": "THE PIONEER - ARTHUR PRYOR'S BAND - GOLDMAN.mp3",
+    "title": "The Pioneer",
+    "creator": "Arthur Pryor's Band",
+    "year": 1926,
+    "durationSec": 145,
+    "moodTags": [
+      "upbeat",
+      "jazz"
+    ],
+    "category": "ballroom",
+    "region": "eu"
+  },
+  {
+    "identifier": "78_washington-grays_the-band-of-hm-royal-air-force-grafulla-flight-lieut-j-amers_gbia0438068a",
+    "mp3File": "WASHINGTON GRAYS - THE BAND OF H.M. ROYAL AIR FORCE.mp3",
+    "title": "Washington Grays",
+    "creator": "The Band of H.M. Royal Air Force",
+    "year": 1926,
+    "durationSec": 176,
+    "moodTags": [
+      "upbeat",
+      "solemn"
+    ],
+    "category": "classical",
+    "region": "eu"
   }
 ]

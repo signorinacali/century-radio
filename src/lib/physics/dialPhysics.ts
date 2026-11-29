@@ -21,6 +21,13 @@ export const DEFAULT_STATIONS: StationPreset[] = [
 		programMode: 'broadcast'
 	},
 	{
+		id: 'bbc-2lo',
+		callsign: '2LO',
+		label: '2LO London • BBC Experimental Station',
+		frequencyKHz: 830,
+		programMode: 'broadcast'
+	},
+	{
 		id: 'wgn-midwest',
 		callsign: 'WGN-MIDWEST',
 		label: 'WGN Chicago • Midwest News & Concert',

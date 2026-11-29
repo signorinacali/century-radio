@@ -10,7 +10,8 @@ export function isValidIsoDate(value: string): boolean {
 }
 
 export function normalizeStationId(value: string | null | undefined): StationId {
-	return value === 'wgn' ? 'wgn' : 'wcrn';
+	if (value === 'wgn' || value === '2lo') return value;
+	return 'wcrn';
 }
 
 export function buildBroadcastCacheKey(isoDate: string, stationId: StationId = 'wcrn'): string {

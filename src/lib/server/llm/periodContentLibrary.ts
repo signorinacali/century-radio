@@ -224,6 +224,24 @@ export function buildSeasonalWeatherReport(isoDate: string, stationId: StationId
 		return `We turn now to the official Great Lakes and Prairie forecast issued by the United States Weather Bureau in Chicago for ${longDate}.\n\nA crisp autumn high centered over Lake Superior is spreading clear skies across Illinois, Wisconsin, and Michigan, with the mercury falling steadily and barometer reading ${baro} inches. Tonight: Clear and brisk with light frost in outlying truck gardens; low temperature near ${low} degrees.\n\nTomorrow: Bright autumn sunshine, moderate westerly breezes, high near ${high} degrees. To masters of Lake Michigan ore carriers and grain steamers: Moderate northwest swells, visibility eight miles, no storm warnings on the upper lakes tonight.`;
 	}
 
+	// 2LO London (Met Office, British Isles)
+	if (stationId === '2lo') {
+		if (isWinter) {
+			const low = 28 + (seed % 10);
+			const high = low + 11;
+			return `Here is the evening forecast issued by the Meteorological Office at South Kensington, London, for ${longDate}.\n\nA vigorous Atlantic low is deepening west of Ireland while a colder high builds over Scandinavia; barometer reads ${baro} inches and falling slowly. Tonight across London and the Home Counties: Overcast with outbreaks of rain and blustery southwesterly winds; minimum near ${low} degrees.\n\nTomorrow: Showery and raw with bright intervals in the west, high near ${high} degrees. For North Sea and Channel shipping: Westerly gales increasing, rough seas, and poor visibility in rain squalls.`;
+		}
+		if (isSummer) {
+			const low = 54 + (seed % 6);
+			const high = 72 + (seed % 8);
+			return `The Meteorological Office at South Kensington telegraphs its evening bulletin for ${longDate}.\n\nA warm ridge of high pressure extends from the Azores across the British Isles; barometer steady at ${baro} inches. Tonight in metropolitan London: Fine and mild with light variable winds, lowest reading near ${low} degrees.\n\nTomorrow: Sunny and warm through the Thames Valley with highs near ${high} degrees; thundery outbreaks possible over the Midlands by evening. For cross-Channel air services and coastal steamers: Light southwesterly airs, smooth sea, excellent visibility.`;
+		}
+		// Spring / autumn
+		const low = 38 + (seed % 10);
+		const high = low + 15;
+		return `We turn to the official forecast of the Meteorological Office, South Kensington, for ${longDate}.\n\nChangeable Atlantic weather dominates the British Isles with the barometer at ${baro} inches. Tonight: Cloudy with scattered showers clearing after midnight and a fresh southwesterly breeze; low near ${low} degrees.\n\nTomorrow: Bright intervals between passing showers, highest temperature near ${high} degrees across the southeast. Marine advisory: Moderate westerly winds, slight to moderate sea, visibility good except in rain.`;
+	}
+
 	// WCRN-AM (New York / Atlantic Seaboard)
 	if (isWinter) {
 		const low = 18 + (seed % 14);
@@ -264,6 +282,14 @@ export function buildMarketReport(
 		const wardsPts = year >= 1927 ? 'seventy-four and one-quarter' : 'sixty-seven and three-eighths';
 
 		return `From the LaSalle Street financial desk — The closing bell has rung across the pit of the Chicago Board of Trade, concluding an active session in grains and Midwest industrials.\n\nContract December wheat displayed firm undertone on brisk milling inquiry from Minneapolis and Buffalo, closing up five-eighths of a cent at ${wheatPrice} a bushel. Corn futures held steady at ${cornCent} cents, while oats gained fractionally on lighter country elevator receipts. At the Union Stock Yards, choice heavy hogs changed hands around ${hogPrice} dollars per hundredweight under steady packer demand.\n\nOn the Chicago Stock Exchange, mail-order and utility leaders attracted heavy institutional orders. Montgomery Ward closed at ${wardsPts}, Sears Roebuck added one and one-eighth points, and Commonwealth Edison remained well bid by conservative investors.${factAddendum}`;
+	}
+
+	if (stationId === '2lo') {
+		const woolPrice = year >= 1927 ? 'thirty-two and one-half pence' : 'thirty pence';
+		const tinClose = year >= 1927 ? 'one hundred twenty-six pounds' : 'one hundred nineteen pounds';
+		const rubberPts = year >= 1927 ? 'nine shillings and sixpence' : 'eight shillings and ninepence';
+
+		return `From the City of London financial desk — The closing gong has sounded in the Stock Exchange on Threadneedle Street, ending a brisk session in overseas securities and colonial produce.\n\nConsols firmed fractionally on institutional demand, while Standard shares of the rubber and tin groups attracted steady investment interest, rubber closing around ${rubberPts} and Malayan tin at ${tinClose}. Wool appraisements from the London sales held near ${woolPrice} per pound, with strong competition from Yorkshire and Bradford buyers.\n\nOn the Baltic Exchange, freight rates for grain and coal cargoes firmed modestly, and marine insurance underwriters reported a quiet day of fair inquiries.${factAddendum}`;
 	}
 
 	const callRate = seed % 2 === 0 ? 'four and one-half percent' : 'four and three-quarters percent';
@@ -320,6 +346,19 @@ export function getSeasonalSportsContext(month: number, year: number, stationId:
 	const isWinter = month === 12 || month <= 2;
 	const isSpring = month >= 3 && month <= 5;
 	const isSummer = month >= 6 && month <= 8;
+
+	if (stationId === '2lo') {
+		if (isWinter) {
+			return `Winter in Britain turns the sports pages to football and indoor boxing. The Football League’s First and Second Division fixtures fill terraces from Anfield to Stamford Bridge, while heavyweight contenders trade blows at Harringay Arena before roaring London crowds.\n\nIn the West End, pantomime season opens to packed houses, and the Royal Albert Hall’s winter orchestral promenades draw capacity audiences beneath its great glass dome.`;
+		}
+		if (isSpring) {
+			return `Spring fever grips the British sporting calendar as the FA Cup run reaches its London climax at Wembley before eighty thousand spectators. County cricket clubs begin their season on village greens, and the Boat Race fever builds along the Thames as Oxford and Cambridge crews prepare their annual duel.\n\nWest End theaters glitter with new spring revues, and wireless listeners tune in for the first summer season of Proms at Queen’s Hall.`;
+		}
+		if (isSummer) {
+			return `High summer brings Wimbledon fortnight to the All England Club, with centre court crowds gasping at baseline rallies, while county cricket’s Championship fixtures fill the county grounds from Lord’s to Headingley. The Test series against Australia dominates every morning newspaper.\n\nAlong the south coast, regatta weeks at Henley and Cowes draw smart crowds, and seaside picture palaces screen the latest films for holidaymakers.`;
+		}
+		return `Autumn in Britain means the Football League’s fiercest derbies and the Rugby Union season’s opening internationals at Twickenham, where England battles Scotland and Wales before thunderous terraces. Racecourses at Newmarket and Doncaster host the season’s closing classics.\n\nIn London’s West End, autumn premieres fill the theaters with new plays and operatic galas as the social season resumes.`;
+	}
 
 	if (isWinter) {
 		return stationId === 'wgn'

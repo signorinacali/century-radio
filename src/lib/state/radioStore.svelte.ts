@@ -45,11 +45,13 @@ class RadioStore {
 	activeBroadcastStation = $state<StationId>('wcrn');
 	private stationBroadcasts: Record<StationId, BroadcastDay> = $state({
 		wcrn: createSampleBroadcastDay(computeCenturyDate(0, 100), 'wcrn'),
-		wgn: createSampleBroadcastDay(computeCenturyDate(0, 100), 'wgn')
+		wgn: createSampleBroadcastDay(computeCenturyDate(0, 100), 'wgn'),
+		'2lo': createSampleBroadcastDay(computeCenturyDate(0, 100), '2lo')
 	});
 	private stationSegmentIndices: Record<StationId, number> = $state({
 		wcrn: 0,
-		wgn: 0
+		wgn: 0,
+		'2lo': 0
 	});
 
 	segmentElapsedSec = $state(0);
@@ -81,7 +83,7 @@ class RadioStore {
 	private warmupTimer: number | null = null;
 	private lastTriggeredKey: string | null = null;
 	private lastClickBucket = Math.round(710 / 15);
-	private loadedDates: Record<StationId, string | null> = { wcrn: null, wgn: null };
+	private loadedDates: Record<StationId, string | null> = { wcrn: null, wgn: null, '2lo': null };
 	private loadedKfoxKey: string | null = null;
 
 	constructor() {
@@ -122,7 +124,9 @@ class RadioStore {
 	}
 
 	private getStationIdFromLock(lock: SignalLockResult): StationId {
-		return lock.nearestStation?.id === 'wgn-midwest' ? 'wgn' : 'wcrn';
+		if (lock.nearestStation?.id === 'wgn-midwest') return 'wgn';
+		if (lock.nearestStation?.id === 'bbc-2lo') return '2lo';
+		return 'wcrn';
 	}
 
 	private computeLivePosition(day: BroadcastDay): { index: number; offsetSec: number } {
@@ -333,9 +337,11 @@ class RadioStore {
 		const targetDate = this.targetCenturyDate;
 		this.stationBroadcasts.wcrn = createSampleBroadcastDay(targetDate, 'wcrn');
 		this.stationBroadcasts.wgn = createSampleBroadcastDay(targetDate, 'wgn');
+		this.stationBroadcasts['2lo'] = createSampleBroadcastDay(targetDate, '2lo');
 		this.stationSegmentIndices.wcrn = 0;
 		this.stationSegmentIndices.wgn = 0;
-		this.loadedDates = { wcrn: null, wgn: null };
+		this.stationSegmentIndices['2lo'] = 0;
+		this.loadedDates = { wcrn: null, wgn: null, '2lo': null };
 		this.loadedKfoxKey = null;
 		this.segmentElapsedSec = 0;
 		this.lastTriggeredKey = null;

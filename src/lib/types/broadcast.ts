@@ -16,7 +16,7 @@ export type SegmentType =
 	| 'CONCERT_HALL'
 	| 'OBITUARY_WIRE';
 
-export type StationId = 'wcrn' | 'wgn';
+export type StationId = 'wcrn' | 'wgn' | '2lo';
 
 export type MoodTag = 'urgent' | 'solemn' | 'upbeat' | 'jazz' | 'fireside';
 export type TopicTag = 'politics' | 'aviation' | 'sports' | 'culture' | 'weather' | 'commerce';
@@ -32,10 +32,19 @@ export interface ArchiveTrack {
 	durationSec: number;
 	moodTags: MoodTag[];
 	category: TrackCategory;
+	/** Regional origin of the recording; defaults to 'us' when absent. */
+	region?: 'us' | 'eu';
 }
 
 export interface HistoricalSource {
-	provider: 'wikipedia' | 'chronicling_america' | 'curated_archive' | 'historical_press' | 'internet_archive';
+	provider:
+		| 'wikipedia'
+		| 'chronicling_america'
+		| 'curated_archive'
+		| 'historical_press'
+		| 'internet_archive'
+		| 'delpher'
+		| 'europeana';
 	title: string;
 	url?: string;
 	originalDate: string;
