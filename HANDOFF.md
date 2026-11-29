@@ -38,3 +38,84 @@ The user requested building **both** UI/UX concepts side-by-side behind a live *
    - `src/lib/data/sampleBroadcast.ts`: Hardcoded `1926-11-15` sample `BroadcastDay` + synthesized/local test audio so Phase 1 works 100% offline.
    - Dual UI components (`BraunLabSkin.svelte` & `BroadcasterDeskSkin.svelte`) + live switcher, phosphor `<canvas>` oscilloscope, and damped analog VU meter.
 3. **Verify**: Run typecheck, unit tests, and production build (`npm run build`).
+
+---
+
+# Update — November 2026 (TTS reliability + European expansion)
+
+> Note: sections 2–3 above are partially outdated (script gen is DeepSeek-primary with
+> Gemini fallback via `LLM_PRIMARY_PROVIDER`, not Gemini-only; stations are no longer
+> WCRN-only). Current source of truth is `AGENTS.md` + the code.
+
+## What was done
+
+### TTS production outage — root causes & fixes (commits up to `5bd9509`)
+The "voice never plays" bug had several stacked causes, all fixed and deployed:
+1. **Vercel Blob store is PRIVATE**, but `blobCache.ts` wrote with `access: 'public'`
+   (silently failing) and read via `head()`+plain `fetch` (403). Nothing ever persisted,
+   so every cold serverless instance re-synthesized. Fixed: `access: 'private'` +
+   `allowOverwrite: true` on writes; reads use SDK `get(key, { access: 'private', token })`
+   consuming the stream via `new Response(result.stream)`. Blob errors are recorded in
+   `lastBlobError` (Hobby retains no runtime logs); `/api/cron/daily?debug=1` exposes it.
+2. **Cold-cache synthesis inside a 60s function** exceeded `maxDuration`. Fixed with a
+   resumable cron pre-warm: `src/lib/server/tts/prewarm.ts` (`buildTtsCacheKey`,
+   `resolveTtsAudio`, `listTtsRequestsForDay`, `prewarmBroadcastDayTts`,
+   `prewarmTtsForStations`). `/api/tts` was refactored onto the shared resolver with
+   identical statuses/headers. Cron runs pre-warm first (40s budget), skips days whose
+   broadcast isn't cached (`reason: 'no_broadcast'`), then generates broadcasts with
+   `allSettled`. Skips entirely (`no_blob_token`) when `BLOB_READ_WRITE_TOKEN` is unset.
+3. **Deepgram latency from Vercel scales with chunk size** (354 chars ~5s, 838 ~18s,
+   1581 >45s). Tuned: `MAX_CHUNK_CHARS = 1000` (pMap parallelism beats one giant request),
+   per-chunk timeout 45s (never retried; only 429/5xx retry), 50s total synthesis
+   deadline. Blob reads carry a 30s abort.
+4. **Silent failures** now surfaced: failed fetch status logged in `dspGraph.playAudioUrl`,
+   fallback warns in `radioStore`, and the UI shows a "⚠ Voice wire down — transcript"
+   badge when `ttsStatus === 'fallback'`.
+
+### European expansion (2LO London)
+- New station **2LO London, 830 kHz / 361.4 m** (`StationId '2lo'`): dial preset
+  (`bbc-2lo`), `STATION_META` (Savoy Hill studio, Queen's Hall relay, Postmaster General
+  licensing), `radioStore` mapping, cron coverage, London-specific market (LSE/Baltic),
+  weather (Met Office South Kensington), sports (FA Cup/Twickenham/Wimbledon) copy.
+- **European history ingestion**: `src/lib/server/history/europeanSources.ts` pulls
+  exact-day events/births/deaths from de/fr/nl Wikipedia day pages (CC BY-SA, attributed
+  per fact), merged in `ingest.ts` at step 2b; fact cap raised 22 → 30 so they survive.
+  Delpher SRU returned 0 records and Gallica is Cloudflare-403 from serverless egress —
+  left as typed extension points (`delpher`/`europeana` providers), do not wire blindly.
+- **6 PD European 78rpm tracks** (all 1926, IA Great 78 Project/georgeblood, MP3s
+  verified): Jack Hylton, Arthur Pryor's Band, Coldstream Guards, RAF Band, Royal Choral
+  Society, Royal Opera Orchestra. Tagged `region: 'eu'` in `music-catalog.json`;
+  `pickTrackForBroadcast(..., preferredRegion)` prefers them for 2LO (region filter
+  applied before category so it never falls back to US pressings).
+
+### Operational notes
+- Deploy = push to `main` (git integration, production alias `century-radio.vercel.app`).
+  Vercel CLI is not on PATH; use the npx-cached binary:
+  `export PATH="/home/kaly/.npm/_npx/69f9afb961c37556/node_modules/.bin:$PATH"`,
+  scope `team_osR86Fo0BVwWTSGLi2aUvd1J`. Secrets are redacted in `vercel env pull` —
+  don't rely on pulled values. `.env.local` must NOT contain real secrets when running
+  `npm test` (vitest snapshots `$env/dynamic/private` at load).
+- Cron: `vercel.json` schedules `/api/cron/daily` at `5 0 * * *`; it can 504 when a cold
+  broadcast generation exceeds 60s — harmless, pre-warm progress already persisted in
+  Blob; just re-invoke. Pre-warm is resumable and needs several runs to warm all
+  3 stations × 2 days × 18 segments.
+- `npm run check && npm test && npm run build` all green (40 tests) at `5bd9509`.
+
+## Future plans / ideas
+1. **Voxtral Mini TTS 3.0 for fr/de narration** (user-requested, later): add a second TTS
+   provider module next to `deepgram.ts`; voice model per segment already supported, so
+   it's a contained switch. Until then 2LO narrates in English (historically plausible —
+   2LO ran English-language international programs).
+2. **More European stations**: Berlin (~690 kHz), Daventry long-wave, Radio Toulouse,
+   Prague, Warsaw — same `StationId` + `STATION_META` + dial preset pattern. A shortwave
+   band preset (PCGG Hilversum went on air 1927) once the dial wants a second range.
+3. **Delpher / Gallica / Europeana newspaper ingestion**: retry from a network without
+   Cloudflare blocking; filter Europeana by PDM/CC0 rights labels; add per-source PD
+   policy notes in `docs/`.
+4. **More PD music**: expand `region: 'eu'` catalog (Odeon/Parlophone/Columbia Europe
+   78s from IA PD-asserting collections only); keep per-track provenance.
+5. **UX polish**: "voice wire down" badge could deep-link to a transcript panel; consider
+   a `?debug=1`-gated diagnostics view. Consider removing the cron `ttsDetail` debug
+   field or protecting the cron with `CRON_SECRET`.
+6. **1927 rollover**: already supported via `yearOffset`/`computeCenturyDate`; verify
+   content quality as dates move into 1927.
