@@ -1,15 +1,19 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { radio } from '$lib/state/radioStore.svelte';
 
 	let needleAngle = $state(-42); // -42 deg (quiet) to +38 deg (peak)
 
-	onMount(() => {
+	$effect(() => {
+		if (radio.power === 'OFF') {
+			needleAngle = -42;
+			return;
+		}
+
 		let rafId = 0;
 		let smoothed = 0;
 
 		const tick = () => {
-			const rms = radio.power !== 'OFF' ? radio.audio.getRmsLevel() : 0;
+			const rms = radio.audio.getRmsLevel();
 			// Asymmetric VU ballistics: fast attack, slower decay
 			const coeff = rms > smoothed ? 0.35 : 0.08;
 			smoothed += (rms - smoothed) * coeff;

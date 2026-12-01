@@ -5,8 +5,25 @@ import type { BroadcastDay, StationId } from '$lib/types/broadcast';
 
 const inFlightBroadcasts = new Map<string, Promise<BroadcastDay>>();
 
+export const MIN_BROADCAST_YEAR = 1900;
+export const MAX_BROADCAST_YEAR = 1939;
+
 export function isValidIsoDate(value: string): boolean {
-	return /^\d{4}-\d{2}-\d{2}$/.test(value);
+	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+	if (!match) return false;
+
+	const year = Number(match[1]);
+	const month = Number(match[2]);
+	const day = Number(match[3]);
+	if (year < MIN_BROADCAST_YEAR || year > MAX_BROADCAST_YEAR) return false;
+	if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+
+	const d = new Date(Date.UTC(year, month - 1, day));
+	return (
+		d.getUTCFullYear() === year &&
+		d.getUTCMonth() === month - 1 &&
+		d.getUTCDate() === day
+	);
 }
 
 export function normalizeStationId(value: string | null | undefined): StationId {

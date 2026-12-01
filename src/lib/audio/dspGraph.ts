@@ -77,8 +77,12 @@ export class CenturyAudioGraph {
 
 	// Decoded TTS AudioBuffer playback state
 	private currentAudioSource: AudioBufferSourceNode | null = null;
+	private activeBuffer: AudioBuffer | null = null;
 	private activeBufferStartCtxTime = 0;
 	private activeBufferDurationSec = 0;
+	private activeBufferPaused = false;
+	private activeBufferPausedOffsetSec = 0;
+	private activeBufferOnEnded: (() => void) | null = null;
 	private audioAbortController: AbortController | null = null;
 	private decodedCache = new Map<string, AudioBuffer>();
 	private prefetchInFlight = new Map<string, Promise<void>>();
@@ -501,6 +505,14 @@ export class CenturyAudioGraph {
 			};
 		}
 
+		if (this.activeBufferPaused && this.activeBufferDurationSec > 0) {
+			return {
+				currentTime: this.activeBufferPausedOffsetSec,
+				duration: this.activeBufferDurationSec,
+				isPlaying: false
+			};
+		}
+
 		if (this.currentAudioSource && this.activeBufferDurationSec > 0) {
 			const elapsed = Math.max(0, this.ctx.currentTime - this.activeBufferStartCtxTime);
 			return {
@@ -513,10 +525,142 @@ export class CenturyAudioGraph {
 		return null;
 	}
 
+	pausePlayback(): boolean {
+		if (!this.ctx) return false;
+
+		if (this.isStreamActive && this.streamElement) {
+			this.streamElement.pause();
+			return true;
+		}
+
+		if (this.currentAudioSource && this.activeBuffer && !this.activeBufferPaused) {
+			const elapsed = Math.min(
+				this.activeBufferDurationSec,
+				Math.max(0, this.ctx.currentTime - this.activeBufferStartCtxTime)
+			);
+			this.activeBufferPausedOffsetSec = elapsed;
+			this.activeBufferPaused = true;
+			this.currentAudioSource.onended = null;
+			try {
+				this.currentAudioSource.stop();
+			} catch {
+				// Already stopped
+			}
+			this.currentAudioSource.disconnect();
+			this.currentAudioSource = null;
+			return true;
+		}
+
+		return false;
+	}
+
+	async resumePlayback(): Promise<boolean> {
+		if (!this.ctx) return false;
+
+		if (this.isStreamActive && this.streamElement) {
+			try {
+				await this.streamElement.play();
+				return true;
+			} catch {
+				return false;
+			}
+		}
+
+		if (this.activeBuffer && this.activeBufferPaused) {
+			this.activeBufferPaused = false;
+			this.startBufferAtOffset(
+				this.activeBuffer,
+				this.activeBufferPausedOffsetSec,
+				this.playbackToken,
+				this.activeBufferOnEnded
+			);
+			return true;
+		}
+
+		return false;
+	}
+
+	seekPlayback(targetSec: number): boolean {
+		if (!this.ctx) return false;
+
+		if (this.isStreamActive && this.streamElement) {
+			const dur = Number.isFinite(this.streamElement.duration) ? this.streamElement.duration : 0;
+			if (dur <= 0) return false;
+			const clamped = Math.max(0, Math.min(Math.max(0, dur - 0.5), targetSec));
+			try {
+				this.streamElement.currentTime = clamped;
+				return true;
+			} catch {
+				return false;
+			}
+		}
+
+		if (this.activeBuffer && this.activeBufferDurationSec > 0) {
+			const clamped = Math.max(0, Math.min(Math.max(0, this.activeBufferDurationSec - 0.25), targetSec));
+			if (this.activeBufferPaused) {
+				this.activeBufferPausedOffsetSec = clamped;
+				return true;
+			}
+			if (this.currentAudioSource) {
+				this.currentAudioSource.onended = null;
+				try {
+					this.currentAudioSource.stop();
+				} catch {
+					// Already stopped
+				}
+				this.currentAudioSource.disconnect();
+				this.currentAudioSource = null;
+			}
+			this.startBufferAtOffset(
+				this.activeBuffer,
+				clamped,
+				this.playbackToken,
+				this.activeBufferOnEnded
+			);
+			return true;
+		}
+
+		return false;
+	}
+
+	private startBufferAtOffset(
+		audioBuffer: AudioBuffer,
+		startOffset: number,
+		token: number,
+		onEnded: (() => void) | null
+	): void {
+		if (!this.ctx) return;
+		const source = this.ctx.createBufferSource();
+		source.buffer = audioBuffer;
+		source.connect(this.programBus);
+
+		this.activeBufferStartCtxTime = this.ctx.currentTime - startOffset;
+		source.onended = () => {
+			if (this.currentAudioSource === source) {
+				this.currentAudioSource = null;
+				this.activeBuffer = null;
+				this.activeBufferDurationSec = 0;
+				this.activeBufferPaused = false;
+				this.activeBufferPausedOffsetSec = 0;
+				this.activeBufferOnEnded = null;
+			}
+			if (token === this.playbackToken) {
+				onEnded?.();
+			}
+		};
+
+		source.start(0, startOffset);
+		this.currentAudioSource = source;
+	}
+
 	stopCurrentAudio(): void {
 		this.playbackToken++;
 		this.isStreamActive = false;
+		this.activeBuffer = null;
 		this.activeBufferDurationSec = 0;
+		this.activeBufferPaused = false;
+		this.activeBufferPausedOffsetSec = 0;
+		this.activeBufferOnEnded = null;
 
 		if (this.audioAbortController) {
 			this.audioAbortController.abort();
@@ -657,30 +801,18 @@ export class CenturyAudioGraph {
 
 			if (controller.signal.aborted || !this.ctx || token !== this.playbackToken) return false;
 
-			const source = this.ctx.createBufferSource();
-			source.buffer = audioBuffer;
-			source.connect(this.programBus);
-
 			const rawOffset = opts.startOffsetSec ?? 0;
 			const startOffset =
 				rawOffset > 0.5 && rawOffset < Math.max(0.5, audioBuffer.duration - 2) ? rawOffset : 0;
 
+			this.activeBuffer = audioBuffer;
 			this.activeBufferDurationSec = audioBuffer.duration;
-			this.activeBufferStartCtxTime = this.ctx.currentTime - startOffset;
+			this.activeBufferPaused = false;
+			this.activeBufferPausedOffsetSec = startOffset;
+			this.activeBufferOnEnded = opts.onEnded ?? null;
 			opts.onLoaded?.(audioBuffer.duration);
 
-			source.onended = () => {
-				if (this.currentAudioSource === source) {
-					this.currentAudioSource = null;
-					this.activeBufferDurationSec = 0;
-				}
-				if (token === this.playbackToken) {
-					opts.onEnded?.();
-				}
-			};
-
-			source.start(0, startOffset);
-			this.currentAudioSource = source;
+			this.startBufferAtOffset(audioBuffer, startOffset, token, this.activeBufferOnEnded);
 			return true;
 		} catch (err) {
 			if (!controller.signal.aborted) {

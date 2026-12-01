@@ -33,6 +33,11 @@
 		}
 		if (e.key === 'p' || e.key === 'P') {
 			void radio.togglePower();
+		} else if (e.key === 'm' || e.key === 'M') {
+			radio.toggleMute();
+		} else if (e.key === ' ' && radio.power === 'ON') {
+			e.preventDefault();
+			radio.togglePause();
 		} else if (e.key === 'v' || e.key === 'V') {
 			switchView(activeSkin === 'lab' ? 'desk' : 'lab');
 		} else {
@@ -131,7 +136,7 @@
 	</main>
 
 	<footer class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 pb-10 font-mono text-[11px] text-[var(--cr-muted)]">
-		<span>Shortcuts: [P] Power • [1–5] Stations • [V] Switch View • Drag/Wheel Dial</span>
+		<span>Shortcuts: [P] Power • [Space] Pause • [M] Mute • [1–6] Stations • [V] Switch View</span>
 		<span>Sources: Wikipedia Daily Chronicles • Historical Press Citations • Internet Archive Great 78 Project</span>
 	</footer>
 </div>

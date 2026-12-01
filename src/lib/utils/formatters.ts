@@ -28,8 +28,14 @@ export function formatAudioStatusLabel(power: PowerState, audioState: AudioPlayb
 }
 
 export const LANDMARK_DATES = [
+	{ iso: '1926-01-26', label: 'Jan 26, 1926 • Baird TV Demo (London)' },
+	{ iso: '1926-05-04', label: 'May 4, 1926 • UK General Strike (2LO)' },
+	{ iso: '1926-08-06', label: 'Aug 6, 1926 • Ederle Swims Channel' },
+	{ iso: '1926-09-23', label: 'Sep 23, 1926 • Tunney vs Dempsey' },
 	{ iso: '1926-11-15', label: 'Nov 15, 1926 • NBC Debut' },
 	{ iso: '1926-11-19', label: 'Nov 19, 1926 • Paramount & Rail' },
-	{ iso: '1926-09-23', label: 'Sep 23, 1926 • Tunney vs Dempsey' },
-	{ iso: '1927-05-21', label: 'May 21, 1927 • Lindbergh Paris' }
+	{ iso: '1927-01-07', label: 'Jan 7, 1927 • NY–London Radiophone' },
+	{ iso: '1927-01-10', label: 'Jan 10, 1927 • Metropolis (Berlin)' },
+	{ iso: '1927-05-21', label: 'May 21, 1927 • Lindbergh Paris' },
+	{ iso: '1927-10-06', label: 'Oct 6, 1927 • The Jazz Singer' }
 ];

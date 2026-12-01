@@ -34,6 +34,8 @@ class RadioStore {
 	warmupProgress = $state(0);
 	frequencyKHz = $state(710);
 	volume = $state(0.8);
+	isMuted = $state(false);
+	isPaused = $state(false);
 	dayOffset = $state(0);
 	yearOffset = $state(100);
 	isLoadingBroadcast = $state(false);
@@ -79,18 +81,34 @@ class RadioStore {
 	readonly dial = new DialPhysicsController(710, DEFAULT_STATIONS);
 
 	private rafId: number | null = null;
+	private chronometerTimer: number | null = null;
 	private lastFrameMs = 0;
 	private warmupTimer: number | null = null;
 	private lastTriggeredKey: string | null = null;
 	private lastClickBucket = Math.round(710 / 15);
 	private loadedDates: Record<StationId, string | null> = { wcrn: null, wgn: null, '2lo': null };
 	private loadedKfoxKey: string | null = null;
+	private broadcastFetchControllers: Record<StationId, AbortController | null> = {
+		wcrn: null,
+		wgn: null,
+		'2lo': null
+	};
+	private broadcastFetchSeq: Record<StationId, number> = { wcrn: 0, wgn: 0, '2lo': 0 };
+	private kfoxFetchController: AbortController | null = null;
+	private kfoxFetchSeq = 0;
 
 	constructor() {
 		this.audio.setMorseCallback((ch) => {
 			this.morseTape = (this.morseTape + ch).slice(-140);
 		});
 		this.updateChronometer();
+		if (typeof window !== 'undefined') {
+			this.chronometerTimer = window.setInterval(() => {
+				if (this.power === 'OFF') {
+					this.updateChronometer();
+				}
+			}, 1000);
+		}
 	}
 
 	get broadcastDay(): BroadcastDay {
@@ -150,13 +168,20 @@ class RadioStore {
 	}
 
 	async loadBroadcastForDate(targetDate: string, stationId: StationId = this.activeBroadcastStation): Promise<void> {
+		this.broadcastFetchControllers[stationId]?.abort();
+		const controller = new AbortController();
+		this.broadcastFetchControllers[stationId] = controller;
+		const seq = ++this.broadcastFetchSeq[stationId];
+
 		this.isLoadingBroadcast = true;
 		try {
 			const res = await fetch(
-				`/api/broadcast?date=${encodeURIComponent(targetDate)}&station=${encodeURIComponent(stationId)}`
+				`/api/broadcast?date=${encodeURIComponent(targetDate)}&station=${encodeURIComponent(stationId)}`,
+				{ signal: controller.signal }
 			);
 			if (res.ok) {
 				const day = (await res.json()) as BroadcastDay;
+				if (seq !== this.broadcastFetchSeq[stationId]) return;
 				if (day?.segments?.length > 0) {
 					this.stationBroadcasts[stationId] = day;
 					this.loadedDates[stationId] = targetDate;
@@ -176,11 +201,14 @@ class RadioStore {
 				}
 			}
 		} catch {
-			// Keep fallback broadcastDay if offline
+			// Keep fallback broadcastDay if offline or aborted
 		} finally {
-			this.isLoadingBroadcast = false;
-			if (this.power === 'ON' && stationId === this.activeBroadcastStation) {
-				void this.triggerCurrentModeAudio(this.liveMode ? this.segmentElapsedSec : 0);
+			if (seq === this.broadcastFetchSeq[stationId]) {
+				this.broadcastFetchControllers[stationId] = null;
+				this.isLoadingBroadcast = false;
+				if (this.power === 'ON' && stationId === this.activeBroadcastStation) {
+					void this.triggerCurrentModeAudio(this.liveMode ? this.segmentElapsedSec : 0);
+				}
 			}
 		}
 	}
@@ -190,13 +218,20 @@ class RadioStore {
 		const key = `${year}:${targetDate}`;
 		if (this.loadedKfoxKey === key && this.kfoxPlaylist.length > 0) return;
 
+		this.kfoxFetchController?.abort();
+		const controller = new AbortController();
+		this.kfoxFetchController = controller;
+		const seq = ++this.kfoxFetchSeq;
+
 		this.kfoxLoading = true;
 		try {
 			const res = await fetch(
-				`/api/music-stream?year=${encodeURIComponent(String(year))}&date=${encodeURIComponent(targetDate)}`
+				`/api/music-stream?year=${encodeURIComponent(String(year))}&date=${encodeURIComponent(targetDate)}`,
+				{ signal: controller.signal }
 			);
 			if (res.ok) {
 				const data = (await res.json()) as { tracks?: KfoxStreamTrack[]; totalDurationSec?: number };
+				if (seq !== this.kfoxFetchSeq) return;
 				if (data.tracks?.length) {
 					this.kfoxPlaylist = data.tracks;
 					this.loadedKfoxKey = key;
@@ -218,11 +253,14 @@ class RadioStore {
 				}
 			}
 		} catch {
-			// Keep existing playlist if offline
+			// Keep existing playlist if offline or aborted
 		} finally {
-			this.kfoxLoading = false;
-			if (this.power === 'ON' && this.signalLock.nearestStation?.programMode === 'music_78') {
-				void this.triggerKfoxTrack(this.liveMode ? this.kfoxElapsedSec : 0);
+			if (seq === this.kfoxFetchSeq) {
+				this.kfoxFetchController = null;
+				this.kfoxLoading = false;
+				if (this.power === 'ON' && this.signalLock.nearestStation?.programMode === 'music_78') {
+					void this.triggerKfoxTrack(this.liveMode ? this.kfoxElapsedSec : 0);
+				}
 			}
 		}
 	}
@@ -231,7 +269,8 @@ class RadioStore {
 		if (this.power === 'OFF') {
 			this.power = 'WARMING_UP';
 			this.warmupProgress = 0;
-			await this.audio.setPower(true, this.volume);
+			this.isPaused = false;
+			await this.audio.setPower(true, this.isMuted ? 0 : this.volume);
 			this.audio.updateTuning(this.signalLock);
 			this.startLoop();
 
@@ -266,6 +305,7 @@ class RadioStore {
 			}
 			this.power = 'OFF';
 			this.warmupProgress = 0;
+			this.isPaused = false;
 			this.ttsStatus = 'idle';
 			this.audioState = 'idle';
 			this.lastTriggeredKey = null;
@@ -277,8 +317,67 @@ class RadioStore {
 
 	setVolume(vol: number): void {
 		this.volume = Math.max(0, Math.min(1, vol));
+		if (this.volume > 0 && this.isMuted) {
+			this.isMuted = false;
+		}
 		if (this.power !== 'OFF') {
-			this.audio.setVolume(this.volume);
+			this.audio.setVolume(this.isMuted ? 0 : this.volume);
+		}
+	}
+
+	toggleMute(): void {
+		this.isMuted = !this.isMuted;
+		if (this.power !== 'OFF') {
+			this.audio.setVolume(this.isMuted ? 0 : this.volume);
+		}
+	}
+
+	togglePause(): void {
+		if (this.power !== 'ON') return;
+		const mode = this.signalLock.nearestStation?.programMode;
+		if (mode !== 'broadcast' && mode !== 'music_78') return;
+
+		if (!this.isPaused) {
+			this.isPaused = true;
+			this.liveMode = false;
+			this.audio.pausePlayback();
+			if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+				window.speechSynthesis.pause();
+			}
+		} else {
+			this.isPaused = false;
+			void this.audio.resumePlayback();
+			if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+				window.speechSynthesis.resume();
+			}
+		}
+	}
+
+	seekTo(targetSec: number): void {
+		if (this.power !== 'ON') return;
+		const mode = this.signalLock.nearestStation?.programMode;
+		if (mode !== 'broadcast' && mode !== 'music_78') return;
+
+		this.liveMode = false;
+		const maxDur =
+			mode === 'music_78'
+				? this.activeTrackDurationSec > 0
+					? this.activeTrackDurationSec
+					: (this.currentKfoxTrack?.durationSec ?? 0)
+				: this.activeTrackDurationSec > 0
+					? this.activeTrackDurationSec
+					: this.currentSegment.durationSec;
+
+		if (maxDur <= 0) return;
+		const clamped = Math.max(0, Math.min(maxDur, targetSec));
+		const sought = this.audio.seekPlayback(clamped);
+
+		if (sought || this.audioState === 'fallback') {
+			if (mode === 'music_78') {
+				this.kfoxElapsedSec = clamped;
+			} else {
+				this.segmentElapsedSec = clamped;
+			}
 		}
 	}
 
@@ -289,10 +388,14 @@ class RadioStore {
 
 	applyDialImpulse(deltaKHzPerSec: number): void {
 		this.dial.applyImpulse(deltaKHzPerSec);
+		this.startLoop();
 	}
 
 	setDragging(dragging: boolean): void {
 		this.dial.setDragging(dragging);
+		if (!dragging) {
+			this.startLoop();
+		}
 	}
 
 	tuneToStation(station: StationPreset): void {
@@ -335,6 +438,7 @@ class RadioStore {
 
 	private reloadForCurrentOffsets(): void {
 		const targetDate = this.targetCenturyDate;
+		this.isPaused = false;
 		this.stationBroadcasts.wcrn = createSampleBroadcastDay(targetDate, 'wcrn');
 		this.stationBroadcasts.wgn = createSampleBroadcastDay(targetDate, 'wgn');
 		this.stationBroadcasts['2lo'] = createSampleBroadcastDay(targetDate, '2lo');
@@ -462,6 +566,7 @@ class RadioStore {
 		const nextStationId = nextStation?.id ?? null;
 
 		if (this.signalLock.signalStrength < 0.4) {
+			this.isPaused = false;
 			this.stopSpeech();
 			if (this.audioState !== 'idle') {
 				this.audio.stopCurrentAudio();
@@ -496,24 +601,29 @@ class RadioStore {
 	}
 
 	private startLoop(): void {
-		if (this.rafId !== null) return;
+		if (this.rafId !== null || typeof requestAnimationFrame === 'undefined') return;
 		this.lastFrameMs = performance.now();
 
 		const frame = (now: number) => {
 			const dtSec = Math.min(0.1, (now - this.lastFrameMs) / 1000);
 			this.lastFrameMs = now;
 
-			if (this.dial.step(dtSec)) {
+			const dialMoved = this.dial.step(dtSec);
+			if (dialMoved) {
 				this.syncFrequency(this.dial.frequencyKHz);
 			}
 
-			this.updateChronometer();
-
-			if (this.power === 'ON') {
-				this.advanceSchedule(dtSec);
+			if (this.power !== 'OFF') {
+				this.updateChronometer();
+				if (this.power === 'ON') {
+					this.advanceSchedule(dtSec);
+				}
+				this.rafId = requestAnimationFrame(frame);
+			} else if (dialMoved || this.dial.isDragging || Math.abs(this.dial.velocityKHzPerSec) > 0) {
+				this.rafId = requestAnimationFrame(frame);
+			} else {
+				this.rafId = null;
 			}
-
-			this.rafId = requestAnimationFrame(frame);
 		};
 
 		this.rafId = requestAnimationFrame(frame);
@@ -530,6 +640,7 @@ class RadioStore {
 	}
 
 	private advanceSchedule(dtSec: number): void {
+		if (this.isPaused) return;
 		const mode = this.signalLock.nearestStation?.programMode;
 		const progress = this.audio.getPlaybackProgress();
 
@@ -598,6 +709,7 @@ class RadioStore {
 
 	private async triggerKfoxTrack(startOffsetSec = 0): Promise<void> {
 		if (this.power !== 'ON') return;
+		this.isPaused = false;
 		if (this.kfoxPlaylist.length === 0) {
 			await this.loadKfoxStream(this.targetCenturyDate);
 			return;
@@ -645,6 +757,7 @@ class RadioStore {
 
 	private async triggerCurrentModeAudio(startOffsetSec = 0): Promise<void> {
 		if (this.power !== 'ON') return;
+		this.isPaused = false;
 		const mode = this.signalLock.nearestStation?.programMode;
 		if (!mode || this.signalLock.signalStrength < 0.5) {
 			return;
@@ -786,9 +899,19 @@ class RadioStore {
 			cancelAnimationFrame(this.rafId);
 			this.rafId = null;
 		}
+		if (this.chronometerTimer !== null) {
+			clearInterval(this.chronometerTimer);
+			this.chronometerTimer = null;
+		}
 		if (this.warmupTimer !== null) {
 			clearTimeout(this.warmupTimer);
 		}
+		for (const key of Object.keys(this.broadcastFetchControllers) as StationId[]) {
+			this.broadcastFetchControllers[key]?.abort();
+			this.broadcastFetchControllers[key] = null;
+		}
+		this.kfoxFetchController?.abort();
+		this.kfoxFetchController = null;
 		this.stopSpeech();
 		this.audio.destroy();
 	}

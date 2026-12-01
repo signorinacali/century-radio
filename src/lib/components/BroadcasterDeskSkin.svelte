@@ -164,21 +164,30 @@
 				</div>
 
 				<div class="flex items-center gap-2">
-					<label for="desk-volume-slider" class="font-mono text-[10px] text-[var(--cr-muted)] uppercase">
-						Vol
-					</label>
+					<button
+						type="button"
+						onclick={() => radio.toggleMute()}
+						aria-pressed={radio.isMuted}
+						aria-label={radio.isMuted ? 'Unmute audio' : 'Mute audio'}
+						class="rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase transition {radio.isMuted
+							? 'border-[var(--cr-accent)] bg-[var(--cr-accent)] text-white'
+							: 'border-[var(--cr-border)] bg-[var(--cr-panel)] text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]'}"
+					>
+						{radio.isMuted ? 'Muted' : 'Vol'}
+					</button>
+					<label for="desk-volume-slider" class="visually-hidden">Master Volume</label>
 					<input
 						id="desk-volume-slider"
 						type="range"
 						min="0"
 						max="1"
 						step="0.01"
-						value={radio.volume}
+						value={radio.isMuted ? 0 : radio.volume}
 						class="century-slider"
-						style="--attr-min: 0; --attr-max: 1; --control-value: {radio.volume};"
+						style="--attr-min: 0; --attr-max: 1; --control-value: {radio.isMuted ? 0 : radio.volume};"
 						oninput={(e) => radio.setVolume(Number((e.currentTarget as HTMLInputElement).value))}
 					/>
-					<span class="w-8 text-right font-mono text-[11px]">{Math.round(radio.volume * 100)}%</span>
+					<span class="w-8 text-right font-mono text-[11px]">{radio.isMuted ? '0%' : `${Math.round(radio.volume * 100)}%`}</span>
 				</div>
 
 				<select

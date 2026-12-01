@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isValidIsoDate, normalizeStationId } from '../src/lib/server/broadcastService';
+import { LANDMARK_DATES } from '../src/lib/utils/formatters';
 import { ingestHistoricalFacts, offsetIsoDate } from '../src/lib/server/history/ingest';
 import { fetchPeriodContext } from '../src/lib/server/history/periodContext';
 import { fetchVintageChronicles } from '../src/lib/server/history/vintageChronicles';
@@ -25,8 +26,17 @@ import {
 describe('Phase 2 server helpers', () => {
 	it('validates ISO dates and normalizes station IDs strictly', () => {
 		expect(isValidIsoDate('1926-11-15')).toBe(true);
+		expect(isValidIsoDate('1924-02-29')).toBe(true);
+		expect(isValidIsoDate('1926-02-29')).toBe(false);
+		expect(isValidIsoDate('1926-04-31')).toBe(false);
+		expect(isValidIsoDate('1926-99-99')).toBe(false);
+		expect(isValidIsoDate('1899-12-31')).toBe(false);
+		expect(isValidIsoDate('2099-01-01')).toBe(false);
 		expect(isValidIsoDate('1926-1-5')).toBe(false);
 		expect(isValidIsoDate('invalid')).toBe(false);
+		for (const lm of LANDMARK_DATES) {
+			expect(isValidIsoDate(lm.iso)).toBe(true);
+		}
 		expect(normalizeStationId('wgn')).toBe('wgn');
 		expect(normalizeStationId('wcrn')).toBe('wcrn');
 		expect(normalizeStationId('other')).toBe('wcrn');

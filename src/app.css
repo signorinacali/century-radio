@@ -153,6 +153,17 @@ input[type="range"].century-slider:focus-visible {
 	outline-offset: 4px;
 }
 
+input[type="range"].century-scrubber {
+	--slider-track-size: 0.42rem;
+	--slider-thumb-size: 0.95rem;
+	block-size: 1.5rem;
+}
+
+input[type="range"].century-scrubber:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
 /* Native HTML switch control */
 input[type="checkbox"][switch].century-switch {
 	accent-color: var(--cr-accent);

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { normalizeStationId } from '../src/lib/server/broadcastService';
 import { pickTrackForBroadcast } from '../src/lib/server/archive/great78';
 import { parseYearBullets, fetchEuropeanFacts } from '../src/lib/server/history/europeanSources';
@@ -88,6 +88,10 @@ describe('2LO London station', () => {
 });
 
 describe('European day-page parsing', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
 	it('extracts only the target year from localized wikitext bullets', () => {
 		const section = [
 			'* 1925: [[Frederic Vester]], deutscher Biochemiker',
@@ -103,15 +107,53 @@ describe('European day-page parsing', () => {
 		expect(events.some((t) => t.includes('Berlin'))).toBe(true);
 	});
 
-	it('fetches live European facts for an exact 1926 date from de/fr/nl day pages', async () => {
+	it('fetches and parses European facts for an exact 1926 date from de/fr/nl day pages', async () => {
+		const fixtures: Record<string, string> = {
+			'de.wikipedia.org': [
+				'== Ereignisse ==',
+				'* 1925: Früheres Ereignis in [[München]].',
+				'* 1926: In [[Berlin]] wird eine neue Rundfunkstation in Betrieb genommen.',
+				'== Geboren ==',
+				'* 1926: [[Ivano Fontana]], italienischer Boxer'
+			].join('\n'),
+			'fr.wikipedia.org': [
+				'== Événements ==',
+				'* 1926 : Ouverture de la conférence économique internationale à [[Paris]].',
+				'== Décès ==',
+				'* 1926 : [[André Antoine]], homme de théâtre français.'
+			].join('\n'),
+			'nl.wikipedia.org': [
+				'== Gebeurtenissen ==',
+				'* 1926 - In [[Amsterdam]] opent een nieuwe tentoonstelling voor radio-ontvangers.'
+			].join('\n')
+		};
+
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (input: string | URL) => {
+				const urlStr = String(input);
+				const host = Object.keys(fixtures).find((h) => urlStr.includes(h));
+				if (!host) {
+					return { ok: false, status: 404, json: async () => ({}) };
+				}
+				return {
+					ok: true,
+					status: 200,
+					json: async () => ({ parse: { wikitext: { '*': fixtures[host] } } })
+				};
+			})
+		);
+
 		const facts = await fetchEuropeanFacts('1926-11-23');
 		expect(facts.length).toBeGreaterThan(0);
 		const langs = new Set(facts.map((f) => (f.source.url ?? '').split('.')[0].split('//')[1]));
-		expect([...langs].some((l) => ['de', 'fr', 'nl'].includes(l))).toBe(true);
+		expect(langs.has('de')).toBe(true);
+		expect(langs.has('fr')).toBe(true);
+		expect(langs.has('nl')).toBe(true);
 		for (const f of facts) {
 			expect(f.year).toBe(1926);
 			expect(f.date).toBe('1926-11-23');
 			expect(f.source.provider).toBe('wikipedia');
 		}
-	}, 20000);
+	});
 });

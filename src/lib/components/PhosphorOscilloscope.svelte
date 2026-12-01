@@ -1,27 +1,34 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { radio } from '$lib/state/radioStore.svelte';
 
 	let { variant = 'phosphor' }: { variant?: 'phosphor' | 'amber' } = $props();
 	let canvasEl: HTMLCanvasElement;
 
-	onMount(() => {
+	$effect(() => {
+		if (!canvasEl) return;
 		const ctx = canvasEl.getContext('2d');
 		if (!ctx) return;
 
-		let rafId = 0;
+		const isPowered = radio.power !== 'OFF';
+		const currentVariant = variant;
 
-		const draw = () => {
+		const drawFrame = (solidClear: boolean) => {
 			const width = canvasEl.width;
 			const height = canvasEl.height;
 
-			// CRT phosphor persistence trail
-			ctx.fillStyle = variant === 'phosphor' ? 'rgba(9, 18, 13, 0.28)' : 'rgba(20, 14, 9, 0.28)';
+			// CRT phosphor persistence trail (or solid clear when powered off)
+			ctx.fillStyle = solidClear
+				? currentVariant === 'phosphor'
+					? 'rgb(9, 18, 13)'
+					: 'rgb(20, 14, 9)'
+				: currentVariant === 'phosphor'
+					? 'rgba(9, 18, 13, 0.28)'
+					: 'rgba(20, 14, 9, 0.28)';
 			ctx.fillRect(0, 0, width, height);
 
 			// Subtle graticule grid
 			ctx.strokeStyle =
-				variant === 'phosphor' ? 'rgba(74, 222, 128, 0.08)' : 'rgba(245, 158, 11, 0.08)';
+				currentVariant === 'phosphor' ? 'rgba(74, 222, 128, 0.08)' : 'rgba(245, 158, 11, 0.08)';
 			ctx.lineWidth = 1;
 			ctx.beginPath();
 			ctx.moveTo(0, height / 2);
@@ -30,11 +37,10 @@
 			ctx.lineTo(width / 2, height);
 			ctx.stroke();
 
-			const isPowered = radio.power !== 'OFF';
 			const samples = isPowered ? radio.audio.getTimeDomainData() : null;
 
 			ctx.strokeStyle =
-				variant === 'phosphor'
+				currentVariant === 'phosphor'
 					? `rgba(74, 222, 128, ${0.35 + radio.warmupProgress * 0.65})`
 					: `rgba(251, 191, 36, ${0.35 + radio.warmupProgress * 0.65})`;
 			ctx.lineWidth = 1.8;
@@ -53,11 +59,20 @@
 				}
 			}
 			ctx.stroke();
-
-			rafId = requestAnimationFrame(draw);
 		};
 
-		rafId = requestAnimationFrame(draw);
+		if (!isPowered) {
+			drawFrame(true);
+			return;
+		}
+
+		let rafId = 0;
+		const tick = () => {
+			drawFrame(false);
+			rafId = requestAnimationFrame(tick);
+		};
+
+		rafId = requestAnimationFrame(tick);
 		return () => cancelAnimationFrame(rafId);
 	});
 </script>
