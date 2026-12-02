@@ -53,7 +53,7 @@
 <button
 	type="button"
 	onclick={toggleTheme}
-	class="theme-toggle inline-flex min-h-9 items-center gap-2 rounded-xl border border-[var(--cr-border)] bg-[var(--cr-chassis)] px-3 py-1.5 font-mono text-xs font-semibold text-[var(--cr-text)] shadow-sm transition hover:border-[var(--cr-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cr-accent)]"
+	class="theme-toggle century-control century-tap inline-flex min-h-9 items-center gap-2 rounded-md border border-[var(--cr-border)] bg-[var(--cr-chassis)] px-3 py-1.5 font-mono text-xs font-semibold text-[var(--cr-text)] hover:border-[var(--cr-accent)]"
 >
 	<span class="icon-to-dark items-center gap-1.5">
 		<svg aria-hidden="true" viewBox="0 0 20 20" class="h-3.5 w-3.5 fill-current">

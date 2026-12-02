@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+@theme {
+	--font-serif: "Newsreader", Georgia, serif;
+	--font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+	--font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
 :root {
 	color-scheme: light dark;
 
@@ -10,26 +16,94 @@
 		color-scheme: light;
 	}
 
-	--cr-page-bg: light-dark(#e3ded3, #131210);
-	--cr-chassis: light-dark(#f4f0e8, #1c1a17);
-	--cr-panel: light-dark(#ede8dd, #25221e);
-	--cr-well: light-dark(#e7e1d4, #171512);
-	--cr-dial-face: light-dark(#faf7f0, #12110f);
-	--cr-card: light-dark(rgba(255, 255, 255, 0.72), rgba(34, 31, 27, 0.85));
-	--cr-newsprint: light-dark(#fbf8f1, #191714);
-	--cr-border: light-dark(#cfc7b8, #38332d);
-	--cr-text: light-dark(#1c1917, #f2ede4);
-	--cr-muted: light-dark(#5c554b, #a89f92);
-	--cr-accent: light-dark(#d95d1e, #f07132);
-	--cr-track: light-dark(#cfc9bd, #3a352f);
-	--cr-scrollbar-thumb: light-dark(#7d7468, #8c8376);
-	--cr-scrollbar-track: light-dark(#ebe5d8, #1d1b18);
+	/* Default / Bauhaus Newsroom (1926 Dessau: warm plaster, charcoal, chrome, natural walnut/oak) */
+	--cr-page-bg: light-dark(#eae6dc, #111110);
+	--cr-chassis: light-dark(#f6f3ec, #161615);
+	--cr-panel: light-dark(#efece4, #1e1e1c);
+	--cr-well: light-dark(#e5e1d7, #121211);
+	--cr-dial-face: light-dark(#fcfbf7, #10100f);
+	--cr-card: light-dark(#f9f7f1, #1a1a18);
+	--cr-newsprint: light-dark(#fcfbf7, #181816);
+	--cr-border: light-dark(#c9c3b7, #32312e);
+	--cr-border-strong: light-dark(#a8a194, #4a4842);
+	--cr-text: light-dark(#1d1c1a, #edeae2);
+	--cr-muted: light-dark(#57524a, #a8a298);
+	--cr-accent: light-dark(#8c4a1f, #d99b66);
+	--cr-accent-ink: light-dark(#ffffff, #161615);
+	--cr-track: light-dark(#cfc9bd, #343330);
+	--cr-scrollbar-thumb: light-dark(#7a746a, #7e786e);
+	--cr-scrollbar-track: light-dark(#eae6dc, #1a1a18);
 	--focus-ring-color: var(--cr-accent);
+}
+
+/* Restrained 1926 Parisian Art Deco Receiver (deep forest green, warm cream, matte brass/gold) */
+[data-skin="lab"] {
+	--cr-page-bg: light-dark(#e8e4d8, #0a1410);
+	--cr-chassis: light-dark(#f7f4ec, #101e18);
+	--cr-panel: light-dark(#efece2, #162820);
+	--cr-well: light-dark(#e6e1d4, #0c1712);
+	--cr-dial-face: light-dark(#faf8f2, #0b1510);
+	--cr-card: light-dark(#faf8f2, #13231c);
+	--cr-newsprint: light-dark(#faf8f2, #13231c);
+	--cr-border: light-dark(#c6bfa9, #2a4338);
+	--cr-border-strong: light-dark(#9e9272, #466857);
+	--cr-text: light-dark(#10211a, #f0ece1);
+	--cr-muted: light-dark(#3f554b, #a2b3aa);
+	--cr-accent: light-dark(#7a5611, #d8ae56);
+	--cr-accent-ink: light-dark(#faf8f2, #101e18);
+	--cr-track: light-dark(#cfc8b6, #243a30);
+	--cr-scrollbar-thumb: light-dark(#6a7c72, #5f7a6d);
+	--cr-scrollbar-track: light-dark(#e8e4d8, #101e18);
 }
 
 body {
 	background-color: var(--cr-page-bg);
 	color: var(--cr-text);
+	font-family: var(--font-sans);
+	-webkit-font-smoothing: antialiased;
+}
+
+.font-editorial {
+	font-family: var(--font-serif);
+	font-optical-sizing: auto;
+}
+
+/* Subtle stepped Art Deco double-hairline bevel without gradients or neon */
+.deco-cabinet {
+	box-shadow:
+		inset 0 0 0 5px var(--cr-chassis),
+		inset 0 0 0 6px var(--cr-border),
+		0 20px 40px -24px rgb(0 0 0 / 0.45);
+}
+
+/* Accessible focus rings & tactile controls across both skins */
+.century-control {
+	transition:
+		border-color 0.15s ease,
+		background-color 0.15s ease,
+		color 0.15s ease,
+		transform 0.1s ease;
+}
+
+.century-control:active:not(:disabled) {
+	transform: translateY(1px);
+}
+
+.century-control:focus-visible,
+button:focus-visible,
+a:focus-visible,
+select:focus-visible,
+input:focus-visible,
+summary:focus-visible {
+	outline: 2px solid var(--focus-ring-color);
+	outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+	.century-tap {
+		min-height: 44px;
+		min-width: 44px;
+	}
 }
 
 .visually-hidden:where(:not(:focus-within, :active)) {

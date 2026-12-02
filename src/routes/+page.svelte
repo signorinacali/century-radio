@@ -59,10 +59,10 @@
 	onpointerdown={() => void radio.audio.ensureUnlocked()}
 />
 
-<div class="min-h-screen bg-[var(--cr-page-bg)] text-[var(--cr-text)]">
+<div data-skin={activeSkin} class="min-h-dvh bg-[var(--cr-page-bg)] text-[var(--cr-text)] transition-colors duration-200">
 	<a
 		href="#main-content"
-		class="visually-hidden fixed left-3 top-3 z-50 rounded-lg bg-[var(--cr-text)] px-3 py-2 font-mono text-xs text-[var(--cr-chassis)]"
+		class="visually-hidden fixed left-3 top-3 z-50 rounded-md bg-[var(--cr-text)] px-3 py-2 font-mono text-xs text-[var(--cr-chassis)]"
 	>
 		Skip to radio receiver
 	</a>
@@ -76,28 +76,37 @@
 		{/if}
 	</div>
 
-	<header class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 pt-6 pb-4">
+	<header class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 border-b border-[var(--cr-border)] px-4 pt-6 pb-4">
 		<div>
-			<div class="flex items-center gap-2.5">
-				<h1 class="font-mono text-lg font-bold tracking-tight uppercase">
-					Century Radio <span class="text-[var(--cr-muted)]">/ {radio.broadcastDay.id.slice(0, 4)} AM</span>
+			<div class="flex flex-wrap items-baseline gap-3">
+				<h1 class="font-editorial text-2xl font-semibold tracking-tight text-[var(--cr-text)]">
+					Century Radio
 				</h1>
+				<span class="font-mono text-xs font-semibold tracking-widest text-[var(--cr-muted)] uppercase">
+					{radio.broadcastDay.id.slice(0, 4)} AM Broadcast
+				</span>
 				<span
-					class="rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold uppercase {radio.power === 'ON'
-						? 'border-[var(--cr-accent)] bg-[var(--cr-accent)]/15 text-[var(--cr-accent)]'
+					class="inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider uppercase {radio.power === 'ON'
+						? 'border-[var(--cr-accent)] bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
 						: 'border-[var(--cr-border)] text-[var(--cr-muted)]'}"
 				>
-					{radio.power === 'ON' ? '● Live On Air' : 'Standby'}
+					<span
+						aria-hidden="true"
+						class="h-1.5 w-1.5 rounded-full {radio.power === 'ON'
+							? 'bg-[var(--cr-accent-ink)]'
+							: 'bg-[var(--cr-muted)]'}"
+					></span>
+					{radio.power === 'ON' ? 'On Air' : radio.power === 'WARMING_UP' ? 'Warming' : 'Standby'}
 				</span>
 			</div>
-			<p class="text-xs text-[var(--cr-muted)]">
-				On this day 100 years ago • Continuous AM Broadcast, Drama, Comedy &amp; 78rpm Music
+			<p class="mt-0.5 font-editorial text-sm italic text-[var(--cr-muted)]">
+				On this day 100 years ago, continuous AM newsroom dispatches, drama, and 78rpm shellac records.
 			</p>
 		</div>
 
 		<div class="flex flex-wrap items-center gap-2">
 			<div
-				class="inline-flex rounded-xl border border-[var(--cr-border)] bg-[var(--cr-chassis)] p-0.5 font-mono text-xs shadow-sm"
+				class="inline-flex rounded-md border border-[var(--cr-border)] bg-[var(--cr-chassis)] p-0.5 font-mono text-xs"
 				role="group"
 				aria-label="Receiver View Mode"
 			>
@@ -105,8 +114,8 @@
 					type="button"
 					aria-pressed={activeSkin === 'desk'}
 					onclick={() => switchView('desk')}
-					class="rounded-lg px-2.5 py-1 font-semibold transition {activeSkin === 'desk'
-						? 'bg-[var(--cr-accent)] text-white'
+					class="century-control century-tap rounded-sm px-3 py-1.5 font-semibold {activeSkin === 'desk'
+						? 'bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
 						: 'text-[var(--cr-muted)] hover:text-[var(--cr-text)]'}"
 				>
 					Broadcaster’s Desk
@@ -115,11 +124,11 @@
 					type="button"
 					aria-pressed={activeSkin === 'lab'}
 					onclick={() => switchView('lab')}
-					class="rounded-lg px-2.5 py-1 font-semibold transition {activeSkin === 'lab'
-						? 'bg-[var(--cr-accent)] text-white'
+					class="century-control century-tap rounded-sm px-3 py-1.5 font-semibold {activeSkin === 'lab'
+						? 'bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
 						: 'text-[var(--cr-muted)] hover:text-[var(--cr-text)]'}"
 				>
-					Lab Receiver
+					Listener Receiver
 				</button>
 			</div>
 
@@ -127,7 +136,7 @@
 		</div>
 	</header>
 
-	<main id="main-content" tabindex="-1" class="px-4 pb-6 pt-2">
+	<main id="main-content" tabindex="-1" class="px-4 pb-6 pt-5">
 		{#if activeSkin === 'desk'}
 			<BroadcasterDeskSkin />
 		{:else}
@@ -135,8 +144,8 @@
 		{/if}
 	</main>
 
-	<footer class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 pb-10 font-mono text-[11px] text-[var(--cr-muted)]">
-		<span>Shortcuts: [P] Power • [Space] Pause • [M] Mute • [1–6] Stations • [V] Switch View</span>
-		<span>Sources: Wikipedia Daily Chronicles • Historical Press Citations • Internet Archive Great 78 Project</span>
+	<footer class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 border-t border-[var(--cr-border)] px-4 pt-4 pb-10 font-mono text-[11px] text-[var(--cr-muted)]">
+		<span>Shortcuts: [P] Power · [Space] Pause · [M] Mute · [1–6] Stations · [V] Switch View</span>
+		<span>Sources: Wikipedia Daily Chronicles · Historical Press Citations · Internet Archive Great 78 Project</span>
 	</footer>
 </div>

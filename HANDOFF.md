@@ -119,3 +119,39 @@ The "voice never plays" bug had several stacked causes, all fixed and deployed:
    field or protecting the cron with `CRON_SECRET`.
 6. **1927 rollover**: already supported via `yearOffset`/`computeCenturyDate`; verify
    content quality as dates move into 1927.
+
+---
+
+# Update — December 2026 (Playback controls, reliability, validation, and 1926 UI refresh)
+
+## What was done
+
+### 1. Playback controls, receiver reliability, and validation (commit `e4bd053`)
+- **Audio controls (`src/lib/audio/dspGraph.ts`, `src/lib/state/radioStore.svelte.ts`, `src/lib/components/LiveConsolePanel.svelte`)**:
+  - Added pause, resume, and clamped seek for both decoded TTS `AudioBuffer` narration and `HTMLAudioElement` 78rpm streams.
+  - Added Mute toggle buttons in both skins plus keyboard shortcuts (`M` for mute, `Space` for pause/resume) in `src/routes/+page.svelte`.
+  - Replaced read-only progress bars with accessible seek range sliders (`century-scrubber`) while preserving indeterminate buffering state.
+- **Reliability & idle CPU fixes**:
+  - Added `AbortController` and sequence-number guards to `loadBroadcastForDate` and `loadKfoxStream` so rapid date switching cannot let stale responses overwrite newer broadcasts.
+  - Auto-parked the dial `requestAnimationFrame` loop when powered off and idle while keeping dial inertia responsive on flick/wheel and ticking the NAA chronometer on a 1-second standby interval.
+  - Switched `PhosphorOscilloscope.svelte` and `AnalogVuMeter.svelte` to `$effect` so 0 animation frames run while powered off.
+- **Hardened validation, offline-safe tests, and landmarks**:
+  - Hardened `isValidIsoDate` in `src/lib/server/broadcastService.ts` with UTC calendar round-trip validation and `1900–1939` era bounds (rejects impossible dates like `1926-02-29` and `1926-99-99`).
+  - Mocked German, French, and Dutch Wikipedia wikitext responses in `tests/europeStation.test.ts` so `npm test` runs reliably offline.
+  - Expanded `LANDMARK_DATES` in `src/lib/utils/formatters.ts` from 4 to 10 verified 1926–1927 US and European broadcasts.
+  - Added `tests/playbackControls.test.ts` (4 tests) and expanded date validation tests in `tests/phase2Pipeline.test.ts`.
+
+### 2. Accessibility & dual 1926 visual direction (UI commit)
+- **Typography & layout (`src/app.html`, `src/app.css`, `src/routes/+page.svelte`)**:
+  - Loaded `Newsreader`, `IBM Plex Sans`, and `IBM Plex Mono` (`display=swap`) with Newsreader used for mastheads, dates, headlines, and 65ch broadcast transcripts.
+  - Switched root wrapper to `min-h-dvh` with `data-skin` token switching, unified `focus-visible` rings, 44px coarse-pointer touch targets, and 1px SVG icons replacing emojis/unicode glyphs.
+  - Added a non-intrusive `Power On Receiver` banner in `LiveConsolePanel.svelte` while in Standby.
+- **Two calibrated 1926 skins (all primary, muted, and accent pairs verified >= 6.24:1 WCAG AA)**:
+  - **Broadcaster's Desk (`data-skin="desk"`)**: 1926 Dessau Bauhaus newsroom with warm plaster / architectural charcoal, hairline grid dividers, and natural walnut / warm oak accent.
+  - **Listener Receiver (`data-skin="lab"`)**: Restrained 1926 Parisian Art Deco cabinet in deep forest green / warm cream with stepped double-hairline bevel, matte antique brass/gold accent, asymmetric 7/5 instrument control strip, and updated `Keys 1–6` preset label.
+- **Verification**: `npm run check` (0 errors, 0 warnings), `npm test` (8 files, 44/44 passed), and `npm run build` all green.
+
+## Deferred to next session (Proposal 3 — Skin parity & station identity)
+1. **True auxiliary station locations**: Display real locations for `WCC-MARCONI` (Chatham, MA), `NAA-TIME` (Arlington, VA), and `KFOX-78` (Great 78 Archive) in both skin headers instead of retaining the last broadcast station's city.
+2. **Listener Receiver KFOX-78 drawer**: Render the `KFOX-78` 78rpm playlist inside the collapsible Program Guide drawer in `BraunLabSkin.svelte` (matching `BroadcasterDeskSkin.svelte`).
+3. **Shared receiver controls & dial parity**: Extract shared station/date/volume controls to eliminate drift between skins and evaluate bringing the vernier drag/wheel dial into Broadcaster's Desk.
