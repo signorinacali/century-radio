@@ -110,6 +110,7 @@ export interface BroadcastDay {
 export interface StationPreset {
 	id: string;
 	callsign: string;
+	location: string;
 	label: string;
 	frequencyKHz: number;
 	programMode: 'broadcast' | 'time_signal' | 'music_78' | 'morse_code';

@@ -76,7 +76,7 @@
 							: 'var(--cr-accent)'};"
 				></span>
 				<span class="font-mono text-xs tracking-[0.2em] text-[var(--cr-muted)] uppercase">
-					Model CR-26 · {radio.signalLock.nearestStation?.callsign ?? radio.broadcastDay.stationCallsign} · {radio.broadcastDay.stationLocation}
+					Model CR-26 · {radio.activeStationMeta.callsign} · {radio.activeStationMeta.location}
 				</span>
 			</div>
 			<h2 class="font-editorial mt-1.5 text-3xl font-semibold tracking-tight">
@@ -125,8 +125,8 @@
 			<div class="mb-1.5 flex items-center justify-between font-mono text-[11px] tracking-wider text-[var(--cr-muted)] uppercase">
 				<span>CRT Phosphor Monitor</span>
 				<span>
-					{radio.signalLock.nearestStation
-						? `LOCKED · ${radio.signalLock.nearestStation.callsign}`
+					{radio.isSignalLocked
+						? `LOCKED · ${radio.activeStationMeta.callsign}`
 						: 'INTER-CARRIER STATIC'}
 				</span>
 			</div>
@@ -233,7 +233,7 @@
 			</div>
 			<div class="flex flex-wrap gap-2">
 				{#each radio.stations as station}
-					{@const active = radio.signalLock.nearestStation?.id === station.id}
+					{@const active = radio.isSignalLocked && radio.signalLock.nearestStation?.id === station.id}
 					<button
 						type="button"
 						onclick={() => radio.tuneToStation(station)}

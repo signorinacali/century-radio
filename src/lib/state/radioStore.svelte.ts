@@ -4,6 +4,7 @@ import {
 	computeSignalLock,
 	DEFAULT_STATIONS,
 	DialPhysicsController,
+	SIGNAL_LOCK_THRESHOLD,
 	type SignalLockResult
 } from '$lib/physics/dialPhysics';
 import type {
@@ -27,6 +28,14 @@ export interface KfoxStreamTrack extends ArchiveTrack {
 	scheduledOffsetSec: number;
 	audioUrl: string;
 	archiveUrl: string;
+}
+
+export interface ActiveStationMeta {
+	callsign: string;
+	location: string;
+	frequencyKHz: number;
+	mode: StationPreset['programMode'] | 'static';
+	locked: boolean;
 }
 
 class RadioStore {
@@ -139,6 +148,33 @@ class RadioStore {
 
 	get targetCenturyDate(): string {
 		return computeCenturyDate(this.dayOffset, this.yearOffset);
+	}
+
+	get isSignalLocked(): boolean {
+		return (
+			this.signalLock.nearestStation !== null &&
+			this.signalLock.signalStrength >= SIGNAL_LOCK_THRESHOLD
+		);
+	}
+
+	get activeStationMeta(): ActiveStationMeta {
+		if (this.isSignalLocked && this.signalLock.nearestStation) {
+			const station = this.signalLock.nearestStation;
+			return {
+				callsign: station.callsign,
+				location: station.location,
+				frequencyKHz: station.frequencyKHz,
+				mode: station.programMode,
+				locked: true
+			};
+		}
+		return {
+			callsign: 'INTER-CARRIER',
+			location: 'AM Band Static',
+			frequencyKHz: Math.round(this.frequencyKHz),
+			mode: 'static',
+			locked: false
+		};
 	}
 
 	private getStationIdFromLock(lock: SignalLockResult): StationId {
@@ -258,7 +294,11 @@ class RadioStore {
 			if (seq === this.kfoxFetchSeq) {
 				this.kfoxFetchController = null;
 				this.kfoxLoading = false;
-				if (this.power === 'ON' && this.signalLock.nearestStation?.programMode === 'music_78') {
+				if (
+					this.power === 'ON' &&
+					this.isSignalLocked &&
+					this.signalLock.nearestStation?.programMode === 'music_78'
+				) {
 					void this.triggerKfoxTrack(this.liveMode ? this.kfoxElapsedSec : 0);
 				}
 			}
@@ -334,7 +374,7 @@ class RadioStore {
 
 	togglePause(): void {
 		if (this.power !== 'ON') return;
-		const mode = this.signalLock.nearestStation?.programMode;
+		const mode = this.isSignalLocked ? this.signalLock.nearestStation?.programMode : null;
 		if (mode !== 'broadcast' && mode !== 'music_78') return;
 
 		if (!this.isPaused) {
@@ -355,7 +395,7 @@ class RadioStore {
 
 	seekTo(targetSec: number): void {
 		if (this.power !== 'ON') return;
-		const mode = this.signalLock.nearestStation?.programMode;
+		const mode = this.isSignalLocked ? this.signalLock.nearestStation?.programMode : null;
 		if (mode !== 'broadcast' && mode !== 'music_78') return;
 
 		this.liveMode = false;
@@ -458,7 +498,7 @@ class RadioStore {
 
 	syncToLive(): void {
 		this.liveMode = true;
-		const mode = this.signalLock.nearestStation?.programMode;
+		const mode = this.isSignalLocked ? this.signalLock.nearestStation?.programMode : null;
 		if (mode === 'music_78' && this.kfoxPlaylist.length > 0) {
 			const total = this.kfoxPlaylist.reduce((sum, t) => sum + t.durationSec, 0);
 			if (total > 0) {
@@ -551,7 +591,9 @@ class RadioStore {
 	}
 
 	private syncFrequency(nextFreq: number): void {
-		const prevStationId = this.signalLock.nearestStation?.id ?? null;
+		const prevLockedStationId = this.isSignalLocked
+			? (this.signalLock.nearestStation?.id ?? null)
+			: null;
 		this.frequencyKHz = nextFreq;
 		this.signalLock = computeSignalLock(nextFreq, this.stations);
 		this.audio.updateTuning(this.signalLock);
@@ -562,10 +604,7 @@ class RadioStore {
 			this.audio.playMechanicalDetentClick();
 		}
 
-		const nextStation = this.signalLock.nearestStation;
-		const nextStationId = nextStation?.id ?? null;
-
-		if (this.signalLock.signalStrength < 0.4) {
+		if (!this.isSignalLocked) {
 			this.isPaused = false;
 			this.stopSpeech();
 			if (this.audioState !== 'idle') {
@@ -576,7 +615,10 @@ class RadioStore {
 			return;
 		}
 
-		// Update active broadcast station when tuning between WCRN (710) and WGN (870)
+		const nextStation = this.signalLock.nearestStation;
+		const nextLockedStationId = nextStation?.id ?? null;
+
+		// Update active broadcast station when tuning between WCRN (710), 2LO (830), and WGN (870)
 		if (nextStation?.programMode === 'broadcast') {
 			const mapped = this.getStationIdFromLock(this.signalLock);
 			if (mapped !== this.activeBroadcastStation) {
@@ -594,7 +636,7 @@ class RadioStore {
 			}
 		}
 
-		if (nextStationId !== prevStationId && this.power === 'ON' && this.signalLock.signalStrength >= 0.55) {
+		if (nextLockedStationId !== prevLockedStationId && this.power === 'ON') {
 			this.lastTriggeredKey = null;
 			void this.triggerCurrentModeAudio(this.liveMode ? this.segmentElapsedSec : 0);
 		}
@@ -641,7 +683,7 @@ class RadioStore {
 
 	private advanceSchedule(dtSec: number): void {
 		if (this.isPaused) return;
-		const mode = this.signalLock.nearestStation?.programMode;
+		const mode = this.isSignalLocked ? this.signalLock.nearestStation?.programMode : null;
 		const progress = this.audio.getPlaybackProgress();
 
 		if (mode === 'music_78') {
@@ -738,7 +780,11 @@ class RadioStore {
 				this.audioState = 'playing_78rpm';
 			},
 			onEnded: () => {
-				if (this.power === 'ON' && this.signalLock.nearestStation?.programMode === 'music_78') {
+				if (
+					this.power === 'ON' &&
+					this.isSignalLocked &&
+					this.signalLock.nearestStation?.programMode === 'music_78'
+				) {
 					this.kfoxIndex = (this.kfoxIndex + 1) % this.kfoxPlaylist.length;
 					this.kfoxElapsedSec = 0;
 					this.lastTriggeredKey = null;
@@ -759,7 +805,7 @@ class RadioStore {
 		if (this.power !== 'ON') return;
 		this.isPaused = false;
 		const mode = this.signalLock.nearestStation?.programMode;
-		if (!mode || this.signalLock.signalStrength < 0.5) {
+		if (!mode || !this.isSignalLocked) {
 			return;
 		}
 

@@ -13,7 +13,7 @@
 		schedule: null
 	};
 
-	const stationMode = $derived(radio.signalLock.nearestStation?.programMode ?? null);
+	const stationMode = $derived(radio.activeStationMeta.mode);
 
 	function selectTab(tab: DeskTab, moveFocus = false) {
 		activeTab = tab;
@@ -61,10 +61,10 @@
 								: 'var(--cr-accent)'};"
 					></span>
 					<span class="font-mono text-xs font-semibold tracking-wider uppercase">
-						{radio.signalLock.nearestStation?.callsign ?? 'INTER-CARRIER'}
+						{radio.activeStationMeta.callsign}
 					</span>
 					<span class="font-mono text-xs text-[var(--cr-muted)]">
-						· {Math.round(radio.frequencyKHz)} kHz · {radio.broadcastDay.stationLocation}
+						· {Math.round(radio.frequencyKHz)} kHz · {radio.activeStationMeta.location}
 					</span>
 				</div>
 
@@ -209,7 +209,7 @@
 		<div class="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--cr-border)] pt-3">
 			<div class="flex flex-wrap gap-1.5" role="group" aria-label="AM Station Presets">
 				{#each radio.stations as station}
-					{@const active = radio.signalLock.nearestStation?.id === station.id}
+					{@const active = radio.isSignalLocked && radio.signalLock.nearestStation?.id === station.id}
 					<button
 						type="button"
 						onclick={() => radio.tuneToStation(station)}
@@ -332,17 +332,17 @@
 							KFOX-78 Verified 1920s Turntable Rotation
 						</div>
 						{#each radio.kfoxPlaylist as tr, idx}
-							{@const isPlaying = idx === radio.kfoxIndex}
+							{@const isSelected = idx === radio.kfoxIndex}
 							<button
 								type="button"
 								onclick={() => radio.selectKfoxTrack(idx)}
-								class="century-control century-tap flex w-full items-center justify-between gap-2 rounded-sm border px-3 py-2 text-left text-xs {isPlaying
+								class="century-control century-tap flex w-full items-center justify-between gap-2 rounded-sm border px-3 py-2 text-left text-xs {isSelected
 									? 'border-[var(--cr-accent)] bg-[var(--cr-accent)]/12'
 									: 'border-[var(--cr-border)] bg-[var(--cr-newsprint)] hover:border-[var(--cr-accent)]'}"
 							>
 								<div class="min-w-0 flex-1">
 									<div class="font-mono text-[10px] text-[var(--cr-muted)] uppercase">
-										{tr.category} · {tr.year} {isPlaying ? '· SPINNING NOW' : ''}
+										{tr.category} · {tr.year}{isSelected ? (radio.power === 'ON' ? ' · SPINNING NOW' : ' · CUED') : ''}
 									</div>
 									<div class="font-editorial truncate text-sm font-semibold">{tr.title}</div>
 									<div class="truncate text-[11px] text-[var(--cr-muted)]">{tr.creator}</div>
@@ -373,8 +373,12 @@
 										</span>
 										<span class="text-[var(--cr-muted)]">· {seg.type.replace(/_/g, ' ')}</span>
 										{#if isCurrent}
-											<span class="rounded-sm bg-[var(--cr-accent)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--cr-accent-ink)] uppercase">
-												On Air
+											<span
+												class="rounded-sm px-1.5 py-0.5 text-[9px] font-semibold uppercase {radio.power === 'ON'
+													? 'bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
+													: 'border border-[var(--cr-border-strong)] bg-[var(--cr-panel)] text-[var(--cr-muted)]'}"
+											>
+												{radio.power === 'ON' ? 'On Air' : 'Cued'}
 											</span>
 										{/if}
 									</div>
