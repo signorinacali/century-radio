@@ -63,7 +63,6 @@ class RadioStore {
 	kfoxPlaylist = $state<KfoxStreamTrack[]>([]);
 	kfoxIndex = $state(0);
 	kfoxElapsedSec = $state(0);
-	kfoxLoading = $state(false);
 
 	// WCC-MARCONI Live Decoded CW Tape
 	morseTape = $state('');
@@ -71,7 +70,6 @@ class RadioStore {
 	// NAA-TIME Live Naval Observatory Chronometer
 	chronometerUtc = $state('');
 	chronometerEst = $state('');
-	naaCurrentSecond = $state(0);
 	naaPulseActive = $state(false);
 
 	stations: StationPreset[] = DEFAULT_STATIONS;
@@ -223,7 +221,6 @@ class RadioStore {
 		this.kfoxFetchController = controller;
 		const seq = ++this.kfoxFetchSeq;
 
-		this.kfoxLoading = true;
 		try {
 			const res = await fetch(
 				`/api/music-stream?year=${encodeURIComponent(String(year))}&date=${encodeURIComponent(targetDate)}`,
@@ -257,7 +254,6 @@ class RadioStore {
 		} finally {
 			if (seq === this.kfoxFetchSeq) {
 				this.kfoxFetchController = null;
-				this.kfoxLoading = false;
 				if (this.power === 'ON' && this.signalLock.nearestStation?.programMode === 'music_78') {
 					void this.triggerKfoxTrack(this.liveMode ? this.kfoxElapsedSec : 0);
 				}
@@ -632,7 +628,6 @@ class RadioStore {
 	private updateChronometer(): void {
 		const now = new Date();
 		const utcSec = now.getUTCSeconds();
-		this.naaCurrentSecond = utcSec;
 		this.naaPulseActive = utcSec !== 29 && utcSec < 55 && now.getUTCMilliseconds() < 160;
 		this.chronometerUtc = now.toISOString().slice(11, 19);
 		const estDate = new Date(now.getTime() - 5 * 3600 * 1000);
