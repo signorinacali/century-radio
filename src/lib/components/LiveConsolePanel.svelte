@@ -14,6 +14,17 @@
 	const isTimeSignal = $derived(
 		stationMode === 'time_signal' && radio.signalLock.signalStrength >= 0.4
 	);
+	const showVoiceRecoveryBanner = $derived(
+		radio.power === 'ON' && isBroadcastLocked && radio.ttsStatus === 'fallback'
+	);
+
+	let supportsBrowserSpeech = $state(true);
+	$effect(() => {
+		supportsBrowserSpeech =
+			typeof window !== 'undefined' &&
+			'speechSynthesis' in window &&
+			typeof SpeechSynthesisUtterance !== 'undefined';
+	});
 
 	const activeDuration = $derived(
 		radio.activeTrackDurationSec > 0 ? radio.activeTrackDurationSec : radio.currentSegment.durationSec
@@ -283,18 +294,9 @@
 					<span class="rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-1.5 py-0.5 text-[10px] font-semibold uppercase">
 						{radio.currentSegment.type.replace(/_/g, ' ')}
 					</span>
-					<span class="rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-1.5 py-0.5 text-[10px] text-[var(--cr-muted)] uppercase">
-						{formatAudioStatusLabel(radio.power, radio.audioState)}
-					</span>
-					{#if radio.ttsStatus === 'fallback'}
-						<span
-							class="inline-flex items-center gap-1 rounded-sm border border-[var(--cr-accent)] bg-[var(--cr-accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--cr-accent-ink)] uppercase"
-							title="Voice narration could not be fetched; showing transcript instead"
-						>
-							<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-none stroke-current" stroke-width="1.5">
-								<path d="M6 2L11 10H1L6 2zM6 5v2.2M6 8.6v.2" stroke-linecap="round" stroke-linejoin="round" />
-							</svg>
-							<span>Voice wire down · transcript</span>
+					{#if !showVoiceRecoveryBanner}
+						<span class="rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-1.5 py-0.5 text-[10px] text-[var(--cr-muted)] uppercase">
+							{formatAudioStatusLabel(radio.power, radio.audioState)}
 						</span>
 					{/if}
 				</div>
@@ -392,6 +394,63 @@
 						{String(seg.order).padStart(2, '0')} · {seg.type.replace(/_/g, ' ')}
 					</button>
 				{/each}
+			</div>
+		{/if}
+
+		{#if showVoiceRecoveryBanner}
+			<div
+				role="alert"
+				data-purpose="voice-recovery-banner"
+				class="mt-3.5 flex flex-col justify-between gap-3 rounded-r-sm border border-[var(--cr-border)] border-l-4 border-l-[var(--cr-accent)] bg-[color-mix(in_srgb,var(--cr-accent)_8%,var(--cr-panel))] px-4 py-3 sm:flex-row sm:items-center"
+			>
+				<div class="min-w-0">
+					<div class="flex items-center gap-1.5 font-mono text-[11px] font-bold tracking-wider text-[var(--cr-accent)] uppercase">
+						<svg aria-hidden="true" viewBox="0 0 24 24" class="h-3.5 w-3.5 shrink-0 fill-none stroke-current" stroke-width="2.2">
+							<path d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" stroke-linecap="round" stroke-linejoin="round" />
+						</svg>
+						<span>Studio Voice Unavailable</span>
+					</div>
+					<p class="font-editorial mt-0.5 text-[13.5px] leading-snug text-[var(--cr-text)]">
+						{#if !supportsBrowserSpeech}
+							Live narration could not connect. Retry studio audio or read the transcript below. Browser voice is unavailable in this browser.
+						{:else if radio.voiceNarration}
+							Studio narration could not connect. Reading this broadcast aloud with your browser voice.
+						{:else}
+							Live narration could not connect. Retry studio audio or switch to browser voice.
+						{/if}
+					</p>
+				</div>
+				<div class="flex shrink-0 flex-wrap items-center gap-2">
+					<button
+						type="button"
+						onclick={() => radio.retryCurrentVoice()}
+						class="century-control century-tap rounded-sm border border-[var(--cr-accent)] bg-[var(--cr-accent)] px-3 py-1.5 font-mono text-[11px] font-semibold text-[var(--cr-accent-ink)]"
+					>
+						Retry Voice
+					</button>
+					{#if supportsBrowserSpeech}
+						<button
+							type="button"
+							onclick={() => radio.toggleVoiceNarration()}
+							aria-pressed={radio.voiceNarration}
+							class="century-control century-tap rounded-sm border px-3 py-1.5 font-mono text-[11px] font-semibold {radio.voiceNarration
+								? 'border-[var(--cr-accent)] bg-[var(--cr-panel)] text-[var(--cr-text)] hover:bg-[var(--cr-dial-face)]'
+								: 'border-[var(--cr-accent)]/50 bg-[var(--cr-dial-face)] text-[var(--cr-accent)] hover:border-[var(--cr-accent)] hover:bg-[var(--cr-panel)]'}"
+						>
+							{radio.voiceNarration ? 'Stop Browser Voice' : 'Use Browser Voice'}
+						</button>
+					{:else}
+						<button
+							type="button"
+							disabled
+							aria-disabled="true"
+							title="Browser speech synthesis is not supported in this browser"
+							class="century-control rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-3 py-1.5 font-mono text-[11px] font-medium text-[var(--cr-muted)] opacity-60 cursor-not-allowed"
+						>
+							Use Browser Voice
+						</button>
+					{/if}
+				</div>
 			</div>
 		{/if}
 

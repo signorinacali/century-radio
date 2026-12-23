@@ -85,6 +85,8 @@ class RadioStore {
 	private lastFrameMs = 0;
 	private warmupTimer: number | null = null;
 	private lastTriggeredKey: string | null = null;
+	private activeSpeechKey: string | null = null;
+	private activeUtterance: SpeechSynthesisUtterance | null = null;
 	private lastClickBucket = Math.round(710 / 15);
 	private loadedDates: Record<StationId, string | null> = { wcrn: null, wgn: null, '2lo': null };
 	private loadedKfoxKey: string | null = null;
@@ -449,6 +451,8 @@ class RadioStore {
 		this.loadedKfoxKey = null;
 		this.segmentElapsedSec = 0;
 		this.lastTriggeredKey = null;
+		this.ttsStatus = 'idle';
+		this.audioState = 'idle';
 		this.morseTape = '';
 		this.audio.stopCurrentAudio();
 		this.stopSpeech();
@@ -540,13 +544,31 @@ class RadioStore {
 		}
 	}
 
+	retryCurrentVoice(): void {
+		if (this.power !== 'ON') return;
+		if (this.signalLock.nearestStation?.programMode !== 'broadcast') return;
+		this.isPaused = false;
+		this.stopSpeech();
+		this.lastTriggeredKey = null;
+		void this.triggerCurrentModeAudio(this.segmentElapsedSec);
+	}
+
 	toggleVoiceNarration(): void {
 		this.voiceNarration = !this.voiceNarration;
 		if (!this.voiceNarration) {
 			this.stopSpeech();
-		} else {
-			this.lastTriggeredKey = null;
-			void this.triggerCurrentModeAudio(0);
+			return;
+		}
+		if (
+			this.power === 'ON' &&
+			this.signalLock.nearestStation?.programMode === 'broadcast' &&
+			this.ttsStatus === 'fallback'
+		) {
+			this.isPaused = false;
+			const seg = this.currentSegment;
+			const key = `${this.activeBroadcastStation}:${this.broadcastDay.id}:${seg.id}`;
+			this.lastTriggeredKey = key;
+			this.maybeSpeakFallback(seg, key);
 		}
 	}
 
@@ -568,9 +590,10 @@ class RadioStore {
 		if (this.signalLock.signalStrength < 0.4) {
 			this.isPaused = false;
 			this.stopSpeech();
-			if (this.audioState !== 'idle') {
+			if (this.audioState !== 'idle' || this.ttsStatus !== 'idle') {
 				this.audio.stopCurrentAudio();
 				this.audioState = 'idle';
+				this.ttsStatus = 'idle';
 				this.lastTriggeredKey = null;
 			}
 			return;
@@ -583,6 +606,7 @@ class RadioStore {
 				this.activeBroadcastStation = mapped;
 				this.segmentElapsedSec = 0;
 				this.lastTriggeredKey = null;
+				this.stopSpeech();
 				const targetDate = this.targetCenturyDate;
 				if (this.loadedDates[mapped] !== targetDate) {
 					void this.loadBroadcastForDate(targetDate, mapped);
@@ -669,8 +693,16 @@ class RadioStore {
 			return;
 		}
 
-		// Only use estimated timer advance when operating in silent/browser-speech fallback mode
+		// Only use estimated timer advance when operating in silent fallback mode
+		// Pause timer advancement while browser speech is actively speaking so utterances are not cut off early
 		if (this.audioState === 'fallback') {
+			if (
+				this.voiceNarration &&
+				this.activeSpeechKey !== null &&
+				this.activeSpeechKey === this.lastTriggeredKey
+			) {
+				return;
+			}
 			const seg = this.currentSegment;
 			this.segmentElapsedSec += dtSec;
 			if (this.segmentElapsedSec >= seg.durationSec) {
@@ -747,6 +779,9 @@ class RadioStore {
 			}
 		});
 
+		if (this.power !== 'ON' || this.lastTriggeredKey !== key) {
+			return;
+		}
 		if (started) {
 			this.audioState = 'playing_78rpm';
 		} else {
@@ -767,6 +802,7 @@ class RadioStore {
 			this.audio.setMorseText(this.broadcastDay.morseDispatch);
 			this.audio.stopCurrentAudio();
 			this.stopSpeech();
+			this.ttsStatus = 'idle';
 			this.audioState = 'idle';
 			return;
 		}
@@ -774,6 +810,7 @@ class RadioStore {
 		if (mode === 'time_signal') {
 			this.audio.stopCurrentAudio();
 			this.stopSpeech();
+			this.ttsStatus = 'idle';
 			this.audioState = 'idle';
 			return;
 		}
@@ -813,10 +850,13 @@ class RadioStore {
 						}
 					}
 				});
+				if (this.power !== 'ON' || this.lastTriggeredKey !== key) {
+					return;
+				}
 				if (streamed) {
 					this.audioState = 'playing_78rpm';
 					this.prefetchNextSegment();
-				} else if (this.lastTriggeredKey === key) {
+				} else {
 					this.audioState = 'fallback';
 					this.ttsStatus = 'fallback';
 				}
@@ -828,8 +868,10 @@ class RadioStore {
 				const playedIntro = await this.audio.playAudioUrl(seg.introAudioUrl, {
 					startOffsetSec,
 					onLoaded: (dur) => {
-						this.activeTrackDurationSec = dur;
-						this.audioState = 'playing_intro';
+						if (this.power === 'ON' && this.lastTriggeredKey === key) {
+							this.activeTrackDurationSec = dur;
+							this.audioState = 'playing_intro';
+						}
 					},
 					onEnded: () => {
 						if (this.power === 'ON' && this.lastTriggeredKey === key) {
@@ -837,6 +879,9 @@ class RadioStore {
 						}
 					}
 				});
+				if (this.power !== 'ON' || this.lastTriggeredKey !== key) {
+					return;
+				}
 				if (playedIntro) {
 					this.audioState = 'playing_intro';
 					return;
@@ -853,8 +898,10 @@ class RadioStore {
 			const played = await this.audio.playAudioUrl(seg.audio.url, {
 				startOffsetSec,
 				onLoaded: (dur) => {
-					this.activeTrackDurationSec = dur;
-					this.audioState = 'playing_voice';
+					if (this.power === 'ON' && this.lastTriggeredKey === key) {
+						this.activeTrackDurationSec = dur;
+						this.audioState = 'playing_voice';
+					}
 				},
 				onEnded: () => {
 					if (this.power === 'ON' && this.lastTriggeredKey === key) {
@@ -862,6 +909,9 @@ class RadioStore {
 					}
 				}
 			});
+			if (this.power !== 'ON' || this.lastTriggeredKey !== key) {
+				return;
+			}
 			if (played) {
 				this.audioState = 'playing_voice';
 				this.prefetchNextSegment();
@@ -869,26 +919,63 @@ class RadioStore {
 			}
 		}
 
+		if (this.power !== 'ON' || this.lastTriggeredKey !== key) {
+			return;
+		}
+
 		this.ttsStatus = 'fallback';
 		this.audioState = 'fallback';
 		console.warn(
 			`[century-radio] TTS narration unavailable for segment ${seg.id} — degrading to transcript/static mode`
 		);
-		this.maybeSpeakFallback(seg);
+		this.maybeSpeakFallback(seg, key);
 	}
 
-	private maybeSpeakFallback(seg: BroadcastSegment): void {
-		if (!this.voiceNarration || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+	private maybeSpeakFallback(seg: BroadcastSegment, key: string): void {
+		if (
+			!this.voiceNarration ||
+			this.power !== 'ON' ||
+			this.lastTriggeredKey !== key ||
+			this.isPaused ||
+			typeof window === 'undefined' ||
+			!('speechSynthesis' in window) ||
+			typeof SpeechSynthesisUtterance === 'undefined'
+		) {
 			return;
 		}
-		window.speechSynthesis.cancel();
+		this.stopSpeech();
 		const utterance = new SpeechSynthesisUtterance(seg.scriptText);
 		utterance.rate = 0.94;
 		utterance.pitch = 0.85;
+		this.activeUtterance = utterance;
+		this.activeSpeechKey = key;
+
+		utterance.onend = () => {
+			if (this.activeUtterance !== utterance) return;
+			this.activeUtterance = null;
+			this.activeSpeechKey = null;
+			if (
+				this.power === 'ON' &&
+				this.lastTriggeredKey === key &&
+				this.voiceNarration &&
+				!this.isPaused
+			) {
+				this.advanceToNextSegment();
+			}
+		};
+
+		utterance.onerror = () => {
+			if (this.activeUtterance !== utterance) return;
+			this.activeUtterance = null;
+			this.activeSpeechKey = null;
+		};
+
 		window.speechSynthesis.speak(utterance);
 	}
 
 	private stopSpeech(): void {
+		this.activeUtterance = null;
+		this.activeSpeechKey = null;
 		if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
 			window.speechSynthesis.cancel();
 		}
