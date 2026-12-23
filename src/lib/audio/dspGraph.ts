@@ -69,6 +69,11 @@ export class CenturyAudioGraph {
 	private masterWarmupGain!: GainNode;
 	private analyser!: AnalyserNode;
 	private timeDomainScratch: Float32Array<ArrayBuffer> | null = null;
+	private readonly playbackProgressScratch: PlaybackProgress = {
+		currentTime: 0,
+		duration: 0,
+		isPlaying: false
+	};
 	private isInitialized = false;
 	private isPoweredOn = false;
 
@@ -498,28 +503,25 @@ export class CenturyAudioGraph {
 
 		if (this.isStreamActive && this.streamElement) {
 			const dur = Number.isFinite(this.streamElement.duration) ? this.streamElement.duration : 0;
-			return {
-				currentTime: this.streamElement.currentTime || 0,
-				duration: dur,
-				isPlaying: !this.streamElement.paused && !this.streamElement.ended
-			};
+			this.playbackProgressScratch.currentTime = this.streamElement.currentTime || 0;
+			this.playbackProgressScratch.duration = dur;
+			this.playbackProgressScratch.isPlaying = !this.streamElement.paused && !this.streamElement.ended;
+			return this.playbackProgressScratch;
 		}
 
 		if (this.activeBufferPaused && this.activeBufferDurationSec > 0) {
-			return {
-				currentTime: this.activeBufferPausedOffsetSec,
-				duration: this.activeBufferDurationSec,
-				isPlaying: false
-			};
+			this.playbackProgressScratch.currentTime = this.activeBufferPausedOffsetSec;
+			this.playbackProgressScratch.duration = this.activeBufferDurationSec;
+			this.playbackProgressScratch.isPlaying = false;
+			return this.playbackProgressScratch;
 		}
 
 		if (this.currentAudioSource && this.activeBufferDurationSec > 0) {
 			const elapsed = Math.max(0, this.ctx.currentTime - this.activeBufferStartCtxTime);
-			return {
-				currentTime: Math.min(this.activeBufferDurationSec, elapsed),
-				duration: this.activeBufferDurationSec,
-				isPlaying: elapsed < this.activeBufferDurationSec
-			};
+			this.playbackProgressScratch.currentTime = Math.min(this.activeBufferDurationSec, elapsed);
+			this.playbackProgressScratch.duration = this.activeBufferDurationSec;
+			this.playbackProgressScratch.isPlaying = elapsed < this.activeBufferDurationSec;
+			return this.playbackProgressScratch;
 		}
 
 		return null;

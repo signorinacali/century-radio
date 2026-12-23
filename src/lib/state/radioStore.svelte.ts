@@ -71,7 +71,6 @@ class RadioStore {
 	// NAA-TIME Live Naval Observatory Chronometer
 	chronometerUtc = $state('');
 	chronometerEst = $state('');
-	naaCurrentSecond = $state(0);
 	naaPulseActive = $state(false);
 
 	stations: StationPreset[] = DEFAULT_STATIONS;
@@ -96,19 +95,34 @@ class RadioStore {
 	private broadcastFetchSeq: Record<StationId, number> = { wcrn: 0, wgn: 0, '2lo': 0 };
 	private kfoxFetchController: AbortController | null = null;
 	private kfoxFetchSeq = 0;
+	private segmentFallbackElapsedSec = 0;
+	private kfoxFallbackElapsedSec = 0;
+	private lastChronometerEpochSec = -1;
 
 	constructor() {
 		this.audio.setMorseCallback((ch) => {
 			this.morseTape = (this.morseTape + ch).slice(-140);
 		});
-		this.updateChronometer();
+		if (this.signalLock.nearestStation?.programMode === 'time_signal') {
+			this.updateChronometer();
+		}
 		if (typeof window !== 'undefined') {
 			this.chronometerTimer = window.setInterval(() => {
-				if (this.power === 'OFF') {
+				if (this.power === 'OFF' && this.signalLock.nearestStation?.programMode === 'time_signal') {
 					this.updateChronometer();
 				}
 			}, 1000);
 		}
+	}
+
+	private setSegmentElapsed(sec: number): void {
+		this.segmentFallbackElapsedSec = sec;
+		this.segmentElapsedSec = sec;
+	}
+
+	private setKfoxElapsed(sec: number): void {
+		this.kfoxFallbackElapsedSec = sec;
+		this.kfoxElapsedSec = sec;
 	}
 
 	get broadcastDay(): BroadcastDay {
@@ -191,10 +205,10 @@ class RadioStore {
 						if (this.liveMode) {
 							const pos = this.computeLivePosition(day);
 							this.stationSegmentIndices[stationId] = pos.index;
-							this.segmentElapsedSec = pos.offsetSec;
+							this.setSegmentElapsed(pos.offsetSec);
 						} else {
 							this.stationSegmentIndices[stationId] = 0;
-							this.segmentElapsedSec = 0;
+							this.setSegmentElapsed(0);
 						}
 						this.lastTriggeredKey = null;
 					}
@@ -245,10 +259,10 @@ class RadioStore {
 						);
 						this.kfoxIndex = foundIdx >= 0 ? foundIdx : 0;
 						const tr = data.tracks[this.kfoxIndex];
-						this.kfoxElapsedSec = Math.max(0, cyclePos - tr.scheduledOffsetSec);
+						this.setKfoxElapsed(Math.max(0, cyclePos - tr.scheduledOffsetSec));
 					} else {
 						this.kfoxIndex = 0;
-						this.kfoxElapsedSec = 0;
+						this.setKfoxElapsed(0);
 					}
 				}
 			}
@@ -280,7 +294,7 @@ class RadioStore {
 			} else if (this.liveMode) {
 				const pos = this.computeLivePosition(this.broadcastDay);
 				this.stationSegmentIndices[this.activeBroadcastStation] = pos.index;
-				this.segmentElapsedSec = pos.offsetSec;
+				this.setSegmentElapsed(pos.offsetSec);
 			}
 			void this.loadKfoxStream(targetDate);
 
@@ -374,9 +388,9 @@ class RadioStore {
 
 		if (sought || this.audioState === 'fallback') {
 			if (mode === 'music_78') {
-				this.kfoxElapsedSec = clamped;
+				this.setKfoxElapsed(clamped);
 			} else {
-				this.segmentElapsedSec = clamped;
+				this.setSegmentElapsed(clamped);
 			}
 		}
 	}
@@ -447,7 +461,8 @@ class RadioStore {
 		this.stationSegmentIndices['2lo'] = 0;
 		this.loadedDates = { wcrn: null, wgn: null, '2lo': null };
 		this.loadedKfoxKey = null;
-		this.segmentElapsedSec = 0;
+		this.setSegmentElapsed(0);
+		this.kfoxFallbackElapsedSec = 0;
 		this.lastTriggeredKey = null;
 		this.morseTape = '';
 		this.audio.stopCurrentAudio();
@@ -467,7 +482,7 @@ class RadioStore {
 				const idx = this.kfoxPlaylist.findIndex((t) => cyclePos < t.scheduledOffsetSec + t.durationSec);
 				this.kfoxIndex = idx >= 0 ? idx : 0;
 				const tr = this.kfoxPlaylist[this.kfoxIndex];
-				this.kfoxElapsedSec = Math.max(0, cyclePos - tr.scheduledOffsetSec);
+				this.setKfoxElapsed(Math.max(0, cyclePos - tr.scheduledOffsetSec));
 				this.lastTriggeredKey = null;
 				if (this.power === 'ON') {
 					void this.triggerKfoxTrack(this.kfoxElapsedSec);
@@ -478,7 +493,7 @@ class RadioStore {
 
 		const pos = this.computeLivePosition(this.broadcastDay);
 		this.stationSegmentIndices[this.activeBroadcastStation] = pos.index;
-		this.segmentElapsedSec = pos.offsetSec;
+		this.setSegmentElapsed(pos.offsetSec);
 		this.lastTriggeredKey = null;
 		if (this.power === 'ON') {
 			void this.triggerCurrentModeAudio(pos.offsetSec);
@@ -489,7 +504,7 @@ class RadioStore {
 		if (index < 0 || index >= this.broadcastDay.segments.length) return;
 		this.liveMode = false;
 		this.stationSegmentIndices[this.activeBroadcastStation] = index;
-		this.segmentElapsedSec = 0;
+		this.setSegmentElapsed(0);
 		this.lastTriggeredKey = null;
 		if (this.power === 'ON') {
 			void this.triggerCurrentModeAudio(0);
@@ -511,7 +526,7 @@ class RadioStore {
 		if (index < 0 || index >= this.kfoxPlaylist.length) return;
 		this.liveMode = false;
 		this.kfoxIndex = index;
-		this.kfoxElapsedSec = 0;
+		this.setKfoxElapsed(0);
 		this.lastTriggeredKey = null;
 		if (this.power === 'ON') {
 			void this.triggerKfoxTrack(0);
@@ -522,7 +537,7 @@ class RadioStore {
 		if (this.kfoxPlaylist.length === 0) return;
 		this.liveMode = false;
 		this.kfoxIndex = (this.kfoxIndex + 1) % this.kfoxPlaylist.length;
-		this.kfoxElapsedSec = 0;
+		this.setKfoxElapsed(0);
 		this.lastTriggeredKey = null;
 		if (this.power === 'ON') {
 			void this.triggerKfoxTrack(0);
@@ -533,7 +548,7 @@ class RadioStore {
 		if (this.kfoxPlaylist.length === 0) return;
 		this.liveMode = false;
 		this.kfoxIndex = (this.kfoxIndex - 1 + this.kfoxPlaylist.length) % this.kfoxPlaylist.length;
-		this.kfoxElapsedSec = 0;
+		this.setKfoxElapsed(0);
 		this.lastTriggeredKey = null;
 		if (this.power === 'ON') {
 			void this.triggerKfoxTrack(0);
@@ -576,12 +591,16 @@ class RadioStore {
 			return;
 		}
 
+		if (nextStation?.programMode === 'time_signal') {
+			this.updateChronometer();
+		}
+
 		// Update active broadcast station when tuning between WCRN (710) and WGN (870)
 		if (nextStation?.programMode === 'broadcast') {
 			const mapped = this.getStationIdFromLock(this.signalLock);
 			if (mapped !== this.activeBroadcastStation) {
 				this.activeBroadcastStation = mapped;
-				this.segmentElapsedSec = 0;
+				this.setSegmentElapsed(0);
 				this.lastTriggeredKey = null;
 				const targetDate = this.targetCenturyDate;
 				if (this.loadedDates[mapped] !== targetDate) {
@@ -589,7 +608,7 @@ class RadioStore {
 				} else if (this.liveMode) {
 					const pos = this.computeLivePosition(this.broadcastDay);
 					this.stationSegmentIndices[mapped] = pos.index;
-					this.segmentElapsedSec = pos.offsetSec;
+					this.setSegmentElapsed(pos.offsetSec);
 				}
 			}
 		}
@@ -614,7 +633,9 @@ class RadioStore {
 			}
 
 			if (this.power !== 'OFF') {
-				this.updateChronometer();
+				if (this.signalLock.nearestStation?.programMode === 'time_signal') {
+					this.updateChronometer();
+				}
 				if (this.power === 'ON') {
 					this.advanceSchedule(dtSec);
 				}
@@ -630,13 +651,28 @@ class RadioStore {
 	}
 
 	private updateChronometer(): void {
-		const now = new Date();
-		const utcSec = now.getUTCSeconds();
-		this.naaCurrentSecond = utcSec;
-		this.naaPulseActive = utcSec !== 29 && utcSec < 55 && now.getUTCMilliseconds() < 160;
-		this.chronometerUtc = now.toISOString().slice(11, 19);
-		const estDate = new Date(now.getTime() - 5 * 3600 * 1000);
-		this.chronometerEst = estDate.toISOString().slice(11, 19);
+		if (this.signalLock.nearestStation?.programMode !== 'time_signal') return;
+		const nowMs = Date.now();
+		const totalSec = Math.floor(nowMs / 1000);
+		const ms = ((nowMs % 1000) + 1000) % 1000;
+		const utcSec = ((totalSec % 60) + 60) % 60;
+		const pulseActive = utcSec !== 29 && utcSec < 55 && ms < 160;
+		if (pulseActive !== this.naaPulseActive) {
+			this.naaPulseActive = pulseActive;
+		}
+
+		if (totalSec !== this.lastChronometerEpochSec) {
+			this.lastChronometerEpochSec = totalSec;
+			const utcSecOfDay = ((totalSec % 86400) + 86400) % 86400;
+			const utcH = Math.floor(utcSecOfDay / 3600);
+			const utcM = Math.floor((utcSecOfDay % 3600) / 60);
+			const utcS = utcSecOfDay % 60;
+			const estH = (utcH + 19) % 24;
+			const mm = String(utcM).padStart(2, '0');
+			const ss = String(utcS).padStart(2, '0');
+			this.chronometerUtc = `${String(utcH).padStart(2, '0')}:${mm}:${ss}`;
+			this.chronometerEst = `${String(estH).padStart(2, '0')}:${mm}:${ss}`;
+		}
 	}
 
 	private advanceSchedule(dtSec: number): void {
@@ -646,14 +682,22 @@ class RadioStore {
 
 		if (mode === 'music_78') {
 			if (progress) {
-				this.kfoxElapsedSec = progress.currentTime;
-				if (progress.duration > 0) {
+				const floored = Math.floor(progress.currentTime);
+				if (floored !== this.kfoxElapsedSec) {
+					this.kfoxElapsedSec = floored;
+				}
+				if (progress.duration > 0 && progress.duration !== this.activeTrackDurationSec) {
 					this.activeTrackDurationSec = progress.duration;
 				}
 			} else if (this.currentKfoxTrack && this.audioState === 'fallback') {
-				this.kfoxElapsedSec += dtSec;
-				if (this.kfoxElapsedSec >= this.currentKfoxTrack.durationSec) {
+				this.kfoxFallbackElapsedSec += dtSec;
+				if (this.kfoxFallbackElapsedSec >= this.currentKfoxTrack.durationSec) {
 					this.nextKfoxTrack();
+				} else {
+					const floored = Math.floor(this.kfoxFallbackElapsedSec);
+					if (floored !== this.kfoxElapsedSec) {
+						this.kfoxElapsedSec = floored;
+					}
 				}
 			}
 			return;
@@ -662,8 +706,11 @@ class RadioStore {
 		if (mode !== 'broadcast') return;
 
 		if (progress && this.audioState !== 'fallback') {
-			this.segmentElapsedSec = progress.currentTime;
-			if (progress.duration > 0) {
+			const floored = Math.floor(progress.currentTime);
+			if (floored !== this.segmentElapsedSec) {
+				this.segmentElapsedSec = floored;
+			}
+			if (progress.duration > 0 && progress.duration !== this.activeTrackDurationSec) {
 				this.activeTrackDurationSec = progress.duration;
 			}
 			return;
@@ -672,9 +719,14 @@ class RadioStore {
 		// Only use estimated timer advance when operating in silent/browser-speech fallback mode
 		if (this.audioState === 'fallback') {
 			const seg = this.currentSegment;
-			this.segmentElapsedSec += dtSec;
-			if (this.segmentElapsedSec >= seg.durationSec) {
+			this.segmentFallbackElapsedSec += dtSec;
+			if (this.segmentFallbackElapsedSec >= seg.durationSec) {
 				this.advanceToNextSegment();
+			} else {
+				const floored = Math.floor(this.segmentFallbackElapsedSec);
+				if (floored !== this.segmentElapsedSec) {
+					this.segmentElapsedSec = floored;
+				}
 			}
 		}
 	}
@@ -683,7 +735,7 @@ class RadioStore {
 		const nextIdx = (this.currentSegmentIndex + 1) % this.broadcastDay.segments.length;
 		const nextSeg = this.broadcastDay.segments[nextIdx];
 		this.stationSegmentIndices[this.activeBroadcastStation] = nextIdx;
-		this.segmentElapsedSec = 0;
+		this.setSegmentElapsed(0);
 		this.activeTrackDurationSec = 0;
 		this.lastTriggeredKey = null;
 
@@ -740,7 +792,7 @@ class RadioStore {
 			onEnded: () => {
 				if (this.power === 'ON' && this.signalLock.nearestStation?.programMode === 'music_78') {
 					this.kfoxIndex = (this.kfoxIndex + 1) % this.kfoxPlaylist.length;
-					this.kfoxElapsedSec = 0;
+					this.setKfoxElapsed(0);
 					this.lastTriggeredKey = null;
 					void this.triggerKfoxTrack(0);
 				}

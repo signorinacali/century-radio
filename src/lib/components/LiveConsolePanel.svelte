@@ -18,12 +18,26 @@
 	const activeDuration = $derived(
 		radio.activeTrackDurationSec > 0 ? radio.activeTrackDurationSec : radio.currentSegment.durationSec
 	);
+	const activeDurationSec = $derived(Math.floor(activeDuration));
+	const activeSliderMax = $derived(Math.max(1, activeDurationSec));
+	const activeElapsedSec = $derived(
+		Math.max(0, Math.min(activeDurationSec, Math.floor(radio.segmentElapsedSec)))
+	);
+	const activeElapsedLabel = $derived(formatClockSec(activeElapsedSec));
+	const activeDurationLabel = $derived(formatClockSec(activeDuration));
 
 	const kfoxDuration = $derived(
 		radio.activeTrackDurationSec > 0
 			? radio.activeTrackDurationSec
 			: (radio.currentKfoxTrack?.durationSec ?? 180)
 	);
+	const kfoxDurationSec = $derived(Math.floor(kfoxDuration));
+	const kfoxSliderMax = $derived(Math.max(1, kfoxDurationSec));
+	const kfoxElapsedSec = $derived(
+		Math.max(0, Math.min(kfoxDurationSec, Math.floor(radio.kfoxElapsedSec)))
+	);
+	const kfoxElapsedLabel = $derived(formatClockSec(kfoxElapsedSec));
+	const kfoxDurationLabel = $derived(formatClockSec(kfoxDuration));
 </script>
 
 <div
@@ -208,7 +222,7 @@
 		<div class="mt-3">
 			<div class="mb-1 flex items-center justify-between font-mono text-[11px] text-[var(--cr-muted)]">
 				<span>{radio.isPaused ? 'PAUSED' : formatAudioStatusLabel(radio.power, radio.audioState)}</span>
-				<span>{formatClockSec(radio.kfoxElapsedSec)} / {formatClockSec(kfoxDuration)}</span>
+				<span>{kfoxElapsedLabel} / {kfoxDurationLabel}</span>
 			</div>
 			{#if radio.audioState === 'buffering'}
 				<progress
@@ -220,14 +234,14 @@
 				<input
 					type="range"
 					min="0"
-					max={Math.max(1, Math.floor(kfoxDuration))}
+					max={kfoxSliderMax}
 					step="1"
-					value={Math.min(Math.floor(kfoxDuration), Math.floor(radio.kfoxElapsedSec))}
+					value={kfoxElapsedSec}
 					disabled={radio.power !== 'ON'}
 					aria-label="Seek 78rpm record position"
-					aria-valuetext={`${formatClockSec(radio.kfoxElapsedSec)} of ${formatClockSec(kfoxDuration)}`}
+					aria-valuetext={`${kfoxElapsedLabel} of ${kfoxDurationLabel}`}
 					class="century-slider century-scrubber"
-					style="--attr-min: 0; --attr-max: {Math.max(1, Math.floor(kfoxDuration))}; --control-value: {Math.min(kfoxDuration, radio.kfoxElapsedSec)};"
+					style="--attr-min: 0; --attr-max: {kfoxSliderMax}; --control-value: {kfoxElapsedSec};"
 					oninput={(e) => radio.seekTo(Number((e.currentTarget as HTMLInputElement).value))}
 				/>
 			{/if}
@@ -400,7 +414,7 @@
 				<span>
 					Segment {String(radio.currentSegment.order).padStart(2, '0')} of {radio.broadcastDay.segments.length}{radio.isPaused ? ' · PAUSED' : ''}
 				</span>
-				<span>{formatClockSec(radio.segmentElapsedSec)} / {formatClockSec(activeDuration)}</span>
+				<span>{activeElapsedLabel} / {activeDurationLabel}</span>
 			</div>
 			{#if radio.audioState === 'buffering'}
 				<progress
@@ -412,14 +426,14 @@
 				<input
 					type="range"
 					min="0"
-					max={Math.max(1, Math.floor(activeDuration))}
+					max={activeSliderMax}
 					step="1"
-					value={Math.min(Math.floor(activeDuration), Math.floor(radio.segmentElapsedSec))}
+					value={activeElapsedSec}
 					disabled={radio.power !== 'ON'}
 					aria-label="Seek broadcast segment position"
-					aria-valuetext={`${formatClockSec(radio.segmentElapsedSec)} of ${formatClockSec(activeDuration)}`}
+					aria-valuetext={`${activeElapsedLabel} of ${activeDurationLabel}`}
 					class="century-slider century-scrubber"
-					style="--attr-min: 0; --attr-max: {Math.max(1, Math.floor(activeDuration))}; --control-value: {Math.min(activeDuration, radio.segmentElapsedSec)};"
+					style="--attr-min: 0; --attr-max: {activeSliderMax}; --control-value: {activeElapsedSec};"
 					oninput={(e) => radio.seekTo(Number((e.currentTarget as HTMLInputElement).value))}
 				/>
 			{/if}
