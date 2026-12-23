@@ -3,6 +3,12 @@
 	import { AM_MAX_KHZ, AM_MIN_KHZ } from '$lib/physics/dialPhysics';
 	import { radio } from '$lib/state/radioStore.svelte';
 	import { formatClockSec, LANDMARK_DATES } from '$lib/utils/formatters';
+	import {
+		computeDialStationMarkers,
+		frequencyToPercent,
+		VERNIER_ANCHOR_TICKS,
+		VERNIER_SCALE_TICKS
+	} from '$lib/utils/dialLayout';
 	import AnalogVuMeter from './AnalogVuMeter.svelte';
 	import LiveConsolePanel from './LiveConsolePanel.svelte';
 	import PhosphorOscilloscope from './PhosphorOscilloscope.svelte';
@@ -11,9 +17,10 @@
 	let lastPointerTime = 0;
 	let pointerVelocity = 0;
 
-	const dialPercent = $derived(
-		((radio.frequencyKHz - AM_MIN_KHZ) / (AM_MAX_KHZ - AM_MIN_KHZ)) * 100
-	);
+	const dialPercent = $derived(frequencyToPercent(radio.frequencyKHz));
+	const stationMarkers = $derived(computeDialStationMarkers(radio.stations));
+	const upperStationMarkers = $derived(stationMarkers.filter((m) => !m.staggered));
+	const staggeredStationMarkers = $derived(stationMarkers.filter((m) => m.staggered));
 
 	function onVernierPointerDown(e: PointerEvent) {
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -173,28 +180,88 @@
 			onpointerup={onVernierPointerUp}
 			onpointercancel={onVernierPointerUp}
 			onwheel={onVernierWheel}
-			class="relative mb-3 h-14 cursor-grab touch-pan-y select-none overflow-hidden rounded-md border border-[var(--cr-border-strong)] bg-[var(--cr-dial-face)] active:cursor-grabbing"
+			class="vernier-dial relative mb-3 min-h-16 cursor-grab touch-pan-y select-none rounded-md border border-[var(--cr-border-strong)] bg-[var(--cr-dial-face)] px-4 active:cursor-grabbing"
 		>
-			<div class="absolute inset-x-4 top-2 flex justify-between font-mono text-[10px] tracking-wider text-[var(--cr-muted)]">
-				{#each [550, 700, 850, 1000, 1150, 1300, 1450, 1600] as tick}
-					<span>{tick}</span>
-				{/each}
-			</div>
-
-			{#each radio.stations as st}
-				{@const pos = ((st.frequencyKHz - AM_MIN_KHZ) / (AM_MAX_KHZ - AM_MIN_KHZ)) * 100}
-				<div
-					class="absolute bottom-1.5 -translate-x-1/2 font-mono text-[9px] font-semibold text-[var(--cr-accent)]"
-					style="left: {pos}%;"
-				>
-					{st.frequencyKHz}
+			<div class="relative py-2.5">
+				<div class="relative h-4 font-mono text-[10px] tracking-wider text-[var(--cr-muted)]">
+					{#each VERNIER_SCALE_TICKS as tick}
+						{@const tickPos = frequencyToPercent(tick)}
+						{@const isAnchor = VERNIER_ANCHOR_TICKS.has(tick)}
+						<span
+							class="absolute top-0 leading-none {isAnchor ? '' : 'vernier-tick-intermediate'} {tick ===
+							AM_MIN_KHZ
+								? 'left-0'
+								: tick === AM_MAX_KHZ
+									? 'right-0'
+									: '-translate-x-1/2'}"
+							style={tick === AM_MIN_KHZ || tick === AM_MAX_KHZ ? undefined : `left: ${tickPos}%;`}
+						>
+							{tick}
+						</span>
+					{/each}
 				</div>
-			{/each}
 
-			<div
-				class="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-[var(--cr-accent)]"
-				style="left: {dialPercent}%;"
-			></div>
+				<div class="vernier-station-labels mt-1.5">
+					<div class="relative h-4 font-mono text-[10px] font-semibold">
+						{#each upperStationMarkers as marker}
+							{@const active = radio.signalLock.nearestStation?.id === marker.station.id}
+							<span
+								class="absolute top-0 -translate-x-1/2 leading-none {active
+									? 'text-[var(--cr-accent)]'
+									: 'text-[var(--cr-text)]'}"
+								style="left: {marker.positionPercent}%;"
+							>
+								{marker.station.frequencyKHz}
+							</span>
+						{/each}
+					</div>
+
+					{#if staggeredStationMarkers.length > 0}
+						<div class="relative h-4 font-mono text-[10px] font-semibold">
+							{#each staggeredStationMarkers as marker}
+								{@const active = radio.signalLock.nearestStation?.id === marker.station.id}
+								<span
+									class="absolute -top-0.5 flex -translate-x-1/2 flex-col items-center leading-none {active
+										? 'text-[var(--cr-accent)]'
+										: 'text-[var(--cr-text)]'}"
+									style="left: {marker.positionPercent}%;"
+								>
+									<span aria-hidden="true" class="h-1.5 w-[1px] bg-[var(--cr-accent)]"></span>
+									<span class="mt-0.5">{marker.station.frequencyKHz}</span>
+								</span>
+							{/each}
+						</div>
+					{/if}
+				</div>
+
+				<div class="vernier-station-ticks relative mt-2 h-3.5">
+					{#each stationMarkers as marker}
+						{@const active = radio.signalLock.nearestStation?.id === marker.station.id}
+						<span
+							aria-hidden="true"
+							class="absolute top-0 -translate-x-1/2 rounded-full {active
+								? 'h-3.5 w-[2px] bg-[var(--cr-accent)]'
+								: 'h-2.5 w-[1.5px] bg-[var(--cr-accent)]/65'}"
+							style="left: {marker.positionPercent}%;"
+						></span>
+					{/each}
+				</div>
+
+				<div class="vernier-compact-badge relative z-10 mt-1.5 w-full items-center justify-center">
+					<span
+						class="inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--cr-text)]"
+					>
+						<span class="text-[var(--cr-accent)]">{Math.round(radio.frequencyKHz)} kHz</span>
+						<span class="text-[var(--cr-muted)]">·</span>
+						<span>{radio.signalLock.nearestStation?.callsign ?? 'STATIC'}</span>
+					</span>
+				</div>
+
+				<div
+					class="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-[var(--cr-accent)]"
+					style="left: {dialPercent}%;"
+				></div>
+			</div>
 		</div>
 
 		<div>
@@ -221,12 +288,12 @@
 		<div class="rounded-lg border border-[var(--cr-border)] bg-[var(--cr-panel)] p-4 lg:col-span-7">
 			<div class="mb-2.5 flex items-center justify-between font-mono text-[11px] font-semibold tracking-wider text-[var(--cr-muted)] uppercase">
 				<span>Carrier Presets (Keys 1–6)</span>
-				<label class="flex cursor-pointer items-center gap-1.5 font-normal normal-case">
+				<label class="century-tap inline-flex cursor-pointer items-center gap-2 font-normal normal-case">
 					<input
 						type="checkbox"
 						checked={radio.voiceNarration}
 						onchange={() => radio.toggleVoiceNarration()}
-						class="accent-[var(--cr-accent)]"
+						class="h-4 w-4 accent-[var(--cr-accent)]"
 					/>
 					<span>Speech Fallback</span>
 				</label>
@@ -254,7 +321,7 @@
 							type="button"
 							onclick={() => radio.toggleMute()}
 							aria-pressed={radio.isMuted}
-							class="century-control century-tap rounded-sm border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase {radio.isMuted
+							class="century-control century-tap inline-flex items-center justify-center rounded-sm border px-2.5 py-1 font-mono text-[10px] font-semibold uppercase {radio.isMuted
 								? 'border-[var(--cr-accent)] bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
 								: 'border-[var(--cr-border)] bg-[var(--cr-dial-face)] text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]'}"
 						>
@@ -356,7 +423,7 @@
 	<!-- Collapsible Archival Clippings & Full Schedule Drawer -->
 	<div class="mt-5 space-y-3">
 		<details class="century-accordion-item rounded-lg border border-[var(--cr-border)] bg-[var(--cr-panel)] px-4 py-3">
-			<summary class="font-mono text-xs font-semibold tracking-wider uppercase">
+			<summary class="century-tap font-mono text-xs font-semibold tracking-wider uppercase">
 				<span>Archival Press Clippings &amp; Sources ({radio.broadcastDay.clippings.length})</span>
 			</summary>
 			<div class="century-scroll mt-3 max-h-72 space-y-2.5 overflow-y-auto pr-1">
@@ -373,7 +440,7 @@
 								href={clip.url}
 								target="_blank"
 								rel="noreferrer"
-								class="mt-2 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-[var(--cr-accent)] underline underline-offset-2"
+								class="century-tap mt-2 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-[var(--cr-accent)] underline underline-offset-2"
 							>
 								<span>Inspect Original Dispatch</span>
 								<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-none stroke-current" stroke-width="1.5">
@@ -387,7 +454,7 @@
 		</details>
 
 		<details class="century-accordion-item rounded-lg border border-[var(--cr-border)] bg-[var(--cr-panel)] px-4 py-3">
-			<summary class="font-mono text-xs font-semibold tracking-wider uppercase">
+			<summary class="century-tap font-mono text-xs font-semibold tracking-wider uppercase">
 				<span>Complete Broadcast Program Guide ({radio.broadcastDay.segments.length} Shows · {formatClockSec(radio.broadcastDay.totalDurationSec)})</span>
 			</summary>
 			<div class="century-scroll mt-3 max-h-72 space-y-1.5 overflow-y-auto pr-1">
