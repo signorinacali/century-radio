@@ -23,7 +23,11 @@ export const GET: RequestHandler = async ({ url }) => {
 		throw error(result.status, result.error);
 	}
 
-	return new Response(Buffer.from(result.bytes), {
+	const body: BodyInit = result.stream
+		? result.stream
+		: Buffer.from(result.bytes.buffer as ArrayBuffer, result.bytes.byteOffset, result.bytes.byteLength);
+
+	return new Response(body, {
 		headers: {
 			'Content-Type': 'audio/mpeg',
 			'Cache-Control': 'public, max-age=86400, immutable'
