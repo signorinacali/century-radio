@@ -1,10 +1,31 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const { blobGetMock, blobPutMock } = vi.hoisted(() => ({
+	blobGetMock: vi.fn().mockResolvedValue(null),
+	blobPutMock: vi.fn().mockResolvedValue(undefined)
+}));
+
+vi.mock('@vercel/blob', () => ({
+	get: blobGetMock,
+	put: blobPutMock
+}));
+
+import {
+	assertSafeBlobKey,
+	getCachedAudio,
+	getCachedJson,
+	setCachedAudio,
+	setCachedJson
+} from '../src/lib/server/cache/blobCache';
 import { buildDeterministicBroadcast } from '../src/lib/server/llm/scriptGenerator';
 import {
 	buildTtsCacheKey,
+	isValidSegmentId,
 	listTtsRequestsForDay,
-	prewarmBroadcastDayTts
+	prewarmBroadcastDayTts,
+	resolveTtsAudio
 } from '../src/lib/server/tts/prewarm';
+import { GET as getTts } from '../src/routes/api/tts/+server';
 
 const sampleFacts = [
 	{
@@ -47,6 +68,8 @@ describe('TTS pre-warm', () => {
 	afterEach(() => {
 		// Restore in case a test mutated the environment
 		process.env.BLOB_READ_WRITE_TOKEN = '';
+		blobGetMock.mockReset().mockResolvedValue(null);
+		blobPutMock.mockReset().mockResolvedValue(undefined);
 	});
 
 	it('builds cache keys byte-identical to the /api/tts format for main and intro parts', () => {
@@ -127,5 +150,192 @@ describe('TTS pre-warm', () => {
 		expect(result.failed).toBe(0);
 
 		delete process.env.BLOB_READ_WRITE_TOKEN;
+	});
+});
+
+function mockBlobStream(bytes: Uint8Array) {
+	return {
+		stream: new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(bytes);
+				controller.close();
+			}
+		})
+	};
+}
+
+describe('TTS segment and Blob key validation', () => {
+	afterEach(() => {
+		process.env.BLOB_READ_WRITE_TOKEN = '';
+		blobGetMock.mockReset().mockResolvedValue(null);
+		blobPutMock.mockReset().mockResolvedValue(undefined);
+	});
+
+	it('validates segment IDs against strict allowlist', () => {
+		expect(isValidSegmentId('seg-01-id')).toBe(true);
+		expect(isValidSegmentId('seg_02_news')).toBe(true);
+		expect(isValidSegmentId('a'.repeat(128))).toBe(true);
+
+		const invalidIds = [
+			'',
+			'a'.repeat(129),
+			'..',
+			'../secret',
+			'seg/01',
+			'seg\\01',
+			'seg?foo=bar',
+			'seg#hash',
+			'seg%2e%2e',
+			'seg 01',
+			'seg.mp3',
+			'seg\n01'
+		];
+		for (const id of invalidIds) {
+			expect(isValidSegmentId(id), `expected ${JSON.stringify(id)} to be invalid`).toBe(false);
+		}
+	});
+
+	it('throws in buildTtsCacheKey when segmentId or date is invalid', () => {
+		const badSegments = ['', '..', '../secret', 'a/b', 'a\\b', 'a?b', 'a#b'];
+		for (const segmentId of badSegments) {
+			expect(() =>
+				buildTtsCacheKey({ stationId: 'wcrn', date: '1926-07-19', segmentId, part: 'main' })
+			).toThrow();
+		}
+
+		expect(() =>
+			buildTtsCacheKey({ stationId: 'wcrn', date: '../1926-07-19', segmentId: 'seg-01-id', part: 'main' })
+		).toThrow();
+		expect(() =>
+			buildTtsCacheKey({ stationId: 'wcrn', date: 'not-a-date', segmentId: 'seg-01-id', part: 'main' })
+		).toThrow();
+	});
+
+	it('rejects invalid segmentId or date in resolveTtsAudio with HTTP 400 without calling @vercel/blob get()', async () => {
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-token';
+		const badSegments = ['', '..', '../../broadcasts/wcrn/1926-07-19.v3.json', 'a/b', 'a\\b', 'a?b', 'a#b'];
+
+		for (const segmentId of badSegments) {
+			const res = await resolveTtsAudio({
+				date: '1926-07-19',
+				stationId: 'wcrn',
+				segmentId,
+				part: 'main'
+			});
+			expect(res).toEqual({ ok: false, status: 400, error: 'Invalid date or segment parameter' });
+		}
+
+		const badDateRes = await resolveTtsAudio({
+			date: '1926-99-99',
+			stationId: 'wcrn',
+			segmentId: 'seg-01-id',
+			part: 'main'
+		});
+		expect(badDateRes).toEqual({ ok: false, status: 400, error: 'Invalid date or segment parameter' });
+		expect(blobGetMock).not.toHaveBeenCalled();
+	});
+
+	it('resolves valid seg-01-id via @vercel/blob get() in resolveTtsAudio', async () => {
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-token';
+		const audioBytes = new Uint8Array([0x49, 0x44, 0x33, 0x04]);
+		blobGetMock.mockResolvedValueOnce(mockBlobStream(audioBytes));
+
+		const res = await resolveTtsAudio({
+			date: '1926-07-20',
+			stationId: 'wcrn',
+			segmentId: 'seg-01-id',
+			part: 'main'
+		});
+
+		expect(res.ok).toBe(true);
+		if (res.ok) {
+			expect(res.fromCache).toBe(true);
+			expect(res.cacheKey).toBe('tts/v3/wcrn/1926-07-20/seg-01-id.mp3');
+			expect(Array.from(res.bytes)).toEqual(Array.from(audioBytes));
+		}
+		expect(blobGetMock).toHaveBeenCalledTimes(1);
+		expect(blobGetMock).toHaveBeenCalledWith(
+			'tts/v3/wcrn/1926-07-20/seg-01-id.mp3',
+			expect.objectContaining({ access: 'private' })
+		);
+	});
+
+	it('rejects invalid segment parameters in GET /api/tts with 400 without calling @vercel/blob get()', async () => {
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-token';
+		const badSegments = ['', '..', '../secret', 'a/b', 'a\\b', 'a?b', 'a#b'];
+
+		for (const seg of badSegments) {
+			const url = new URL('https://century.test/api/tts');
+			url.searchParams.set('date', '1926-07-21');
+			url.searchParams.set('station', 'wcrn');
+			url.searchParams.set('segment', seg);
+
+			await expect(getTts({ url } as Parameters<typeof getTts>[0])).rejects.toMatchObject({
+				status: 400
+			});
+		}
+
+		expect(blobGetMock).not.toHaveBeenCalled();
+	});
+
+	it('serves valid seg-01-id audio in GET /api/tts', async () => {
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-token';
+		const audioBytes = new Uint8Array([0xff, 0xfb, 0x90, 0x00]);
+		blobGetMock.mockResolvedValueOnce(mockBlobStream(audioBytes));
+
+		const url = new URL('https://century.test/api/tts?date=1926-07-22&station=wcrn&segment=seg-01-id');
+		const response = await getTts({ url } as Parameters<typeof getTts>[0]);
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get('Content-Type')).toBe('audio/mpeg');
+		expect(new Uint8Array(await response.arrayBuffer())).toEqual(audioBytes);
+		expect(blobGetMock).toHaveBeenCalledTimes(1);
+		expect(blobGetMock).toHaveBeenCalledWith(
+			'tts/v3/wcrn/1926-07-22/seg-01-id.mp3',
+			expect.objectContaining({ access: 'private' })
+		);
+	});
+
+	it('validates Blob cache keys across blobCache helpers without invoking @vercel/blob on unsafe keys', async () => {
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-token';
+
+		const validKeys = [
+			'broadcasts/wcrn/1926-07-19.v3.json',
+			'tts/v3/wcrn/1926-07-19/seg-01-id.mp3',
+			'archive-meta/78_sample_record.json',
+			'wiki-summary/paramount_theatre_(new_york_city).json'
+		];
+		for (const key of validKeys) {
+			expect(() => assertSafeBlobKey(key), `expected ${key} to be valid`).not.toThrow();
+		}
+
+		const unsafeKeys = [
+			'',
+			'/leading/slash.json',
+			'trailing/slash/',
+			'empty//segment.json',
+			'.',
+			'..',
+			'tts/v3/./seg-01-id.mp3',
+			'tts/v3/../broadcasts/wcrn/1926-07-19.v3.json',
+			'tts/v3/back\\slash.mp3',
+			'tts/v3/query?a=1.mp3',
+			'tts/v3/frag#hash.mp3',
+			'tts/v3/encoded%2e%2e.mp3',
+			'tts/v3/white space.mp3',
+			'tts/v3/ctrl\nchar.mp3',
+			'tts/v3/null\x00byte.mp3'
+		];
+
+		for (const key of unsafeKeys) {
+			expect(() => assertSafeBlobKey(key), `expected ${JSON.stringify(key)} to throw`).toThrow();
+			await expect(getCachedJson(key)).rejects.toThrow();
+			await expect(setCachedJson(key, { ok: true })).rejects.toThrow();
+			await expect(getCachedAudio(key)).rejects.toThrow();
+			await expect(setCachedAudio(key, new Uint8Array([1, 2, 3]))).rejects.toThrow();
+		}
+
+		expect(blobGetMock).not.toHaveBeenCalled();
+		expect(blobPutMock).not.toHaveBeenCalled();
 	});
 });
