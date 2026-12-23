@@ -5,6 +5,9 @@
 	import { formatClockSec, LANDMARK_DATES } from '$lib/utils/formatters';
 	import LiveConsolePanel from './LiveConsolePanel.svelte';
 	import PhosphorOscilloscope from './PhosphorOscilloscope.svelte';
+	import PowerSwitch from './ui/PowerSwitch.svelte';
+	import SelectableButton from './ui/SelectableButton.svelte';
+	import ToggleButton from './ui/ToggleButton.svelte';
 
 	type DeskTab = 'clippings' | 'schedule';
 	let activeTab = $state<DeskTab>('clippings');
@@ -150,30 +153,25 @@
 							></span>
 						{/each}
 					</div>
-					<label class="flex cursor-pointer items-center gap-2 font-mono text-xs font-semibold uppercase">
-						<span>{radio.power === 'OFF' ? 'Off' : radio.power === 'WARMING_UP' ? 'Warm' : 'On Air'}</span>
-						<input
-							type="checkbox"
-							{...({ switch: '' } as Record<string, string>)}
-							class="century-switch"
-							checked={radio.power !== 'OFF'}
-							onchange={() => void radio.togglePower()}
-						/>
-					</label>
+					<PowerSwitch
+						id="desk-power-switch"
+						checked={radio.power !== 'OFF'}
+						statusText={radio.power === 'OFF'
+							? 'Off'
+							: radio.power === 'WARMING_UP'
+								? 'Warming'
+								: 'On Air'}
+						onchange={() => void radio.togglePower()}
+					/>
 				</div>
 
 				<div class="flex items-center gap-2">
-					<button
-						type="button"
+					<ToggleButton
+						label="Mute"
+						pressed={radio.isMuted}
 						onclick={() => radio.toggleMute()}
-						aria-pressed={radio.isMuted}
-						aria-label={radio.isMuted ? 'Unmute audio' : 'Mute audio'}
-						class="century-control century-tap rounded-sm border px-2 py-1 font-mono text-[10px] font-semibold uppercase {radio.isMuted
-							? 'border-[var(--cr-accent)] bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
-							: 'border-[var(--cr-border)] bg-[var(--cr-panel)] text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]'}"
-					>
-						{radio.isMuted ? 'Muted' : 'Vol'}
-					</button>
+						class="px-2 py-1 text-[10px] uppercase"
+					/>
 					<label for="desk-volume-slider" class="visually-hidden">Master Volume</label>
 					<input
 						id="desk-volume-slider"
@@ -210,15 +208,14 @@
 			<div class="flex flex-wrap gap-1.5" role="group" aria-label="AM Station Presets">
 				{#each radio.stations as station}
 					{@const active = radio.signalLock.nearestStation?.id === station.id}
-					<button
-						type="button"
+					<SelectableButton
+						selectionMode="pressed"
+						selected={active}
 						onclick={() => radio.tuneToStation(station)}
-						class="century-control century-tap rounded-sm border px-2.5 py-1.5 font-mono text-[11px] font-semibold {active
-							? 'border-[var(--cr-accent)] bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
-							: 'border-[var(--cr-border)] bg-[var(--cr-panel)] hover:border-[var(--cr-accent)]'}"
+						class="inline-flex items-center gap-1.5 px-2.5 py-1.5 font-mono text-[11px] font-semibold"
 					>
-						{station.frequencyKHz} kHz · {station.callsign}
-					</button>
+						<span>{station.frequencyKHz} kHz · {station.callsign}</span>
+					</SelectableButton>
 				{/each}
 			</div>
 
@@ -333,12 +330,13 @@
 						</div>
 						{#each radio.kfoxPlaylist as tr, idx}
 							{@const isPlaying = idx === radio.kfoxIndex}
-							<button
-								type="button"
+							<SelectableButton
+								selectionMode="current"
+								selected={isPlaying}
 								onclick={() => radio.selectKfoxTrack(idx)}
-								class="century-control century-tap flex w-full items-center justify-between gap-2 rounded-sm border px-3 py-2 text-left text-xs {isPlaying
-									? 'border-[var(--cr-accent)] bg-[var(--cr-accent)]/12'
-									: 'border-[var(--cr-border)] bg-[var(--cr-newsprint)] hover:border-[var(--cr-accent)]'}"
+								activeClass="border-[var(--cr-accent)] bg-[var(--cr-accent)]/12 ring-1 ring-inset ring-[var(--cr-accent)]"
+								inactiveClass="border-[var(--cr-border)] bg-[var(--cr-newsprint)] hover:border-[var(--cr-accent)]"
+								class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs"
 							>
 								<div class="min-w-0 flex-1">
 									<div class="font-mono text-[10px] text-[var(--cr-muted)] uppercase">
@@ -350,7 +348,7 @@
 								<span class="shrink-0 font-mono text-[11px] text-[var(--cr-muted)]">
 									{formatClockSec(tr.durationSec)}
 								</span>
-							</button>
+							</SelectableButton>
 						{/each}
 					{:else}
 						<div class="mb-2 flex items-center justify-between font-mono text-[10px] font-semibold tracking-wider text-[var(--cr-muted)] uppercase">
@@ -359,12 +357,13 @@
 						</div>
 						{#each radio.broadcastDay.segments as seg, idx}
 							{@const isCurrent = idx === radio.currentSegmentIndex}
-							<button
-								type="button"
+							<SelectableButton
+								selectionMode="current"
+								selected={isCurrent}
 								onclick={() => radio.selectSegment(idx)}
-								class="century-control century-tap flex w-full items-start justify-between gap-2.5 rounded-sm border px-3 py-2.5 text-left text-xs {isCurrent
-									? 'border-[var(--cr-accent)] bg-[var(--cr-accent)]/12'
-									: 'border-[var(--cr-border)] bg-[var(--cr-newsprint)] hover:border-[var(--cr-accent)]'}"
+								activeClass="border-[var(--cr-accent)] bg-[var(--cr-accent)]/12 ring-1 ring-inset ring-[var(--cr-accent)]"
+								inactiveClass="border-[var(--cr-border)] bg-[var(--cr-newsprint)] hover:border-[var(--cr-accent)]"
+								class="flex w-full items-start justify-between gap-2.5 px-3 py-2.5 text-left text-xs"
 							>
 								<div class="min-w-0 flex-1">
 									<div class="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
@@ -388,7 +387,7 @@
 								<span class="shrink-0 font-mono text-[11px] text-[var(--cr-muted)]">
 									{formatClockSec(seg.durationSec)}
 								</span>
-							</button>
+							</SelectableButton>
 						{/each}
 					{/if}
 				</div>

@@ -6,6 +6,9 @@
 	import AnalogVuMeter from './AnalogVuMeter.svelte';
 	import LiveConsolePanel from './LiveConsolePanel.svelte';
 	import PhosphorOscilloscope from './PhosphorOscilloscope.svelte';
+	import PowerSwitch from './ui/PowerSwitch.svelte';
+	import SelectableButton from './ui/SelectableButton.svelte';
+	import ToggleButton from './ui/ToggleButton.svelte';
 
 	let lastPointerX = 0;
 	let lastPointerTime = 0;
@@ -100,22 +103,17 @@
 				{/each}
 			</div>
 
-			<label class="flex cursor-pointer items-center gap-2.5 font-mono text-xs font-semibold tracking-wider uppercase">
-				<span>
-					{radio.power === 'OFF'
-						? 'Power Off'
-						: radio.power === 'WARMING_UP'
-							? 'Warming'
-							: 'On Air'}
-				</span>
-				<input
-					type="checkbox"
-					{...({ switch: '' } as Record<string, string>)}
-					class="century-switch"
-					checked={radio.power !== 'OFF'}
-					onchange={() => void radio.togglePower()}
-				/>
-			</label>
+			<PowerSwitch
+				id="lab-power-switch"
+				checked={radio.power !== 'OFF'}
+				statusText={radio.power === 'OFF'
+					? 'Off'
+					: radio.power === 'WARMING_UP'
+						? 'Warming'
+						: 'On Air'}
+				onchange={() => void radio.togglePower()}
+				class="tracking-wider"
+			/>
 		</div>
 	</div>
 
@@ -231,18 +229,18 @@
 					<span>Speech Fallback</span>
 				</label>
 			</div>
-			<div class="flex flex-wrap gap-2">
+			<div class="flex flex-wrap gap-2" role="group" aria-label="AM Station Presets">
 				{#each radio.stations as station}
 					{@const active = radio.signalLock.nearestStation?.id === station.id}
-					<button
-						type="button"
+					<SelectableButton
+						selectionMode="pressed"
+						selected={active}
 						onclick={() => radio.tuneToStation(station)}
-						class="century-control century-tap rounded-sm border px-2.5 py-1.5 font-mono text-xs font-semibold {active
-							? 'border-[var(--cr-accent)] bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
-							: 'border-[var(--cr-border)] bg-[var(--cr-dial-face)] text-[var(--cr-text)] hover:border-[var(--cr-accent)]'}"
+						inactiveClass="border-[var(--cr-border)] bg-[var(--cr-dial-face)] text-[var(--cr-text)] hover:border-[var(--cr-accent)]"
+						class="inline-flex items-center gap-1.5 px-2.5 py-1.5 font-mono text-xs font-semibold"
 					>
-						{station.frequencyKHz} · {station.callsign}
-					</button>
+						<span>{station.frequencyKHz} · {station.callsign}</span>
+					</SelectableButton>
 				{/each}
 			</div>
 
@@ -250,16 +248,13 @@
 				<div class="mb-1 flex items-center justify-between font-mono text-[11px] font-semibold tracking-wider text-[var(--cr-muted)] uppercase">
 					<label for="braun-volume-slider">Master Gain</label>
 					<div class="flex items-center gap-2">
-						<button
-							type="button"
+						<ToggleButton
+							label="Mute"
+							pressed={radio.isMuted}
 							onclick={() => radio.toggleMute()}
-							aria-pressed={radio.isMuted}
-							class="century-control century-tap rounded-sm border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase {radio.isMuted
-								? 'border-[var(--cr-accent)] bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
-								: 'border-[var(--cr-border)] bg-[var(--cr-dial-face)] text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]'}"
-						>
-							{radio.isMuted ? 'Muted' : 'Mute'}
-						</button>
+							inactiveClass="border-[var(--cr-border)] bg-[var(--cr-dial-face)] text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]"
+							class="px-2 py-0.5 text-[10px] uppercase"
+						/>
 						<span>{radio.isMuted ? '0%' : `${Math.round(radio.volume * 100)}%`}</span>
 					</div>
 				</div>
@@ -393,12 +388,13 @@
 			<div class="century-scroll mt-3 max-h-72 space-y-1.5 overflow-y-auto pr-1">
 				{#each radio.broadcastDay.segments as seg, idx}
 					{@const active = idx === radio.currentSegmentIndex}
-					<button
-						type="button"
+					<SelectableButton
+						selectionMode="current"
+						selected={active}
 						onclick={() => radio.selectSegment(idx)}
-						class="century-control century-tap flex w-full items-center justify-between gap-3 rounded-sm border px-3 py-2 text-left text-xs {active
-							? 'border-[var(--cr-accent)] bg-[var(--cr-accent)]/12'
-							: 'border-[var(--cr-border)] bg-[var(--cr-dial-face)] hover:border-[var(--cr-accent)]'}"
+						activeClass="border-[var(--cr-accent)] bg-[var(--cr-accent)]/12 ring-1 ring-inset ring-[var(--cr-accent)]"
+						inactiveClass="border-[var(--cr-border)] bg-[var(--cr-dial-face)] hover:border-[var(--cr-accent)]"
+						class="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs"
 					>
 						<div class="min-w-0 flex-1">
 							<div class="flex items-center gap-2 font-mono text-[10px] text-[var(--cr-muted)]">
@@ -411,7 +407,7 @@
 						<span class="shrink-0 font-mono text-[11px] text-[var(--cr-muted)]">
 							{formatClockSec(seg.durationSec)}
 						</span>
-					</button>
+					</SelectableButton>
 				{/each}
 			</div>
 		</details>
