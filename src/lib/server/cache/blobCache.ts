@@ -1,5 +1,5 @@
 import { env } from '$env/dynamic/private';
-import { get, put } from '@vercel/blob';
+import { get, list, put } from '@vercel/blob';
 
 const memoryJsonCache = new Map<string, string>();
 const memoryBinaryCache = new Map<string, Uint8Array>();
@@ -77,6 +77,38 @@ export async function getCachedAudio(key: string): Promise<Uint8Array | null> {
 		lastBlobError = err instanceof Error ? err.message : String(err);
 		return null;
 	}
+}
+
+export async function listCachedAudioKeys(prefix: string): Promise<Set<string>> {
+	const keys = new Set<string>();
+	for (const key of memoryBinaryCache.keys()) {
+		if (key.startsWith(prefix)) {
+			keys.add(key);
+		}
+	}
+	if (!hasBlobToken()) return keys;
+
+	const token = env.BLOB_READ_WRITE_TOKEN?.trim() || process.env.BLOB_READ_WRITE_TOKEN?.trim();
+
+	try {
+		let cursor: string | undefined;
+		do {
+			const page = await list({
+				prefix,
+				cursor,
+				token,
+				abortSignal: AbortSignal.timeout(30000)
+			});
+			for (const blob of page.blobs) {
+				keys.add(blob.pathname);
+			}
+			cursor = page.hasMore ? page.cursor : undefined;
+		} while (cursor);
+	} catch (err) {
+		lastBlobError = err instanceof Error ? err.message : String(err);
+	}
+
+	return keys;
 }
 
 export async function setCachedAudio(key: string, bytes: Uint8Array, contentType = 'audio/mpeg'): Promise<void> {
