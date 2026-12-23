@@ -142,7 +142,15 @@
 					1240 kHz · KFOX-78 · Continuous Shellac Turntable
 				</span>
 				<h3 class="font-editorial mt-1 text-2xl font-semibold leading-snug">
-					{radio.currentKfoxTrack ? radio.currentKfoxTrack.title : 'Loading 1920s Great 78 Archive...'}
+					{#if radio.currentKfoxTrack}
+						{radio.currentKfoxTrack.title}
+					{:else if radio.kfoxError}
+						Great 78 Archive Unavailable
+					{:else if radio.kfoxLoading}
+						Loading 1920s Great 78 Archive...
+					{:else}
+						1920s Great 78 Archive Standby
+					{/if}
 				</h3>
 				{#if radio.currentKfoxTrack}
 					<p class="mt-0.5 font-mono text-xs text-[var(--cr-muted)]">
@@ -155,7 +163,8 @@
 				<button
 					type="button"
 					onclick={() => radio.prevKfoxTrack()}
-					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)]"
+					disabled={radio.kfoxPlaylist.length === 0}
+					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)] disabled:cursor-not-allowed disabled:opacity-50"
 				>
 					<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-current">
 						<path d="M2 2h1.5v8H2V2zm2.5 4L10 2.5v7L4.5 6z" />
@@ -165,7 +174,7 @@
 				<button
 					type="button"
 					onclick={() => radio.togglePause()}
-					disabled={radio.power !== 'ON'}
+					disabled={radio.power !== 'ON' || !radio.currentKfoxTrack}
 					aria-pressed={radio.isPaused}
 					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)] disabled:cursor-not-allowed disabled:opacity-50"
 				>
@@ -184,7 +193,8 @@
 				<button
 					type="button"
 					onclick={() => radio.nextKfoxTrack()}
-					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)]"
+					disabled={radio.kfoxPlaylist.length === 0}
+					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)] disabled:cursor-not-allowed disabled:opacity-50"
 				>
 					<span>Next Disc</span>
 					<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-current">
@@ -205,12 +215,67 @@
 			</div>
 		</div>
 
+		{#if radio.kfoxError}
+			<div
+				role="alert"
+				class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[var(--cr-accent)]/60 bg-[var(--cr-panel)] px-3.5 py-3"
+			>
+				<div class="min-w-0 flex-1">
+					<p class="font-mono text-[11px] font-semibold tracking-wider text-[var(--cr-accent)] uppercase">
+						Archive Playlist Unavailable
+					</p>
+					<p class="mt-0.5 text-xs text-[var(--cr-muted)]">
+						{radio.kfoxError}
+					</p>
+				</div>
+				<button
+					type="button"
+					onclick={() => void radio.retryKfoxStream()}
+					disabled={radio.kfoxLoading}
+					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-accent)] bg-[var(--cr-accent)] px-3 py-1.5 font-mono text-[11px] font-semibold tracking-wide text-[var(--cr-accent-ink)] uppercase disabled:cursor-not-allowed disabled:opacity-50"
+				>
+					<span>{radio.kfoxLoading ? 'Retrying…' : 'Retry Archive'}</span>
+				</button>
+			</div>
+		{:else if radio.kfoxStreamError || radio.audioState === 'stream_error'}
+			<div
+				role="alert"
+				class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[var(--cr-accent)]/60 bg-[var(--cr-panel)] px-3.5 py-3"
+			>
+				<div class="min-w-0 flex-1">
+					<p class="font-mono text-[11px] font-semibold tracking-wider text-[var(--cr-accent)] uppercase">
+						78rpm Stream Interrupted
+					</p>
+					<p class="mt-0.5 text-xs text-[var(--cr-muted)]">
+						{radio.kfoxStreamError ?? 'Great 78 Archive audio stream is temporarily unavailable.'}
+					</p>
+				</div>
+				<button
+					type="button"
+					onclick={() => void radio.retryKfoxStream()}
+					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-accent)] bg-[var(--cr-accent)] px-3 py-1.5 font-mono text-[11px] font-semibold tracking-wide text-[var(--cr-accent-ink)] uppercase"
+				>
+					<span>Retry Archive</span>
+				</button>
+			</div>
+		{/if}
+
 		<div class="mt-3">
 			<div class="mb-1 flex items-center justify-between font-mono text-[11px] text-[var(--cr-muted)]">
-				<span>{radio.isPaused ? 'PAUSED' : formatAudioStatusLabel(radio.power, radio.audioState)}</span>
+				<span>
+					{#if radio.isPaused}
+						PAUSED
+					{:else if radio.kfoxError && !radio.currentKfoxTrack}
+						ARCHIVE UNAVAILABLE
+					{:else if radio.kfoxLoading && !radio.currentKfoxTrack}
+						LOADING ARCHIVE…
+					{:else}
+						{formatAudioStatusLabel(radio.power, radio.audioState, 'music_78')}
+					{/if}
+				</span>
 				<span>{formatClockSec(radio.kfoxElapsedSec)} / {formatClockSec(kfoxDuration)}</span>
 			</div>
-			{#if radio.audioState === 'buffering'}
+			{#if radio.audioState === 'buffering' || (radio.kfoxLoading && !radio.currentKfoxTrack)}
 				<progress
 					class="century-progress"
 					aria-label="78rpm record buffering"
@@ -223,7 +288,7 @@
 					max={Math.max(1, Math.floor(kfoxDuration))}
 					step="1"
 					value={Math.min(Math.floor(kfoxDuration), Math.floor(radio.kfoxElapsedSec))}
-					disabled={radio.power !== 'ON'}
+					disabled={radio.power !== 'ON' || !radio.currentKfoxTrack || radio.audioState === 'stream_error'}
 					aria-label="Seek 78rpm record position"
 					aria-valuetext={`${formatClockSec(radio.kfoxElapsedSec)} of ${formatClockSec(kfoxDuration)}`}
 					class="century-slider century-scrubber"

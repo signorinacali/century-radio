@@ -2,6 +2,8 @@ import { error } from '@sveltejs/kit';
 import { resolveArchiveMp3Url } from '$lib/server/archive/great78';
 import type { RequestHandler } from './$types';
 
+export const _UPSTREAM_HEADERS_TIMEOUT_MS = 15_000;
+
 export const GET: RequestHandler = async ({ url, request }) => {
 	const id = url.searchParams.get('id')?.trim();
 	if (!id || !/^[a-zA-Z0-9_.-]+$/.test(id)) {
@@ -21,12 +23,28 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		headers['Range'] = range;
 	}
 
+	const controller = new AbortController();
+	const onClientAbort = () => controller.abort(request.signal?.reason);
+
+	if (request.signal?.aborted) {
+		controller.abort(request.signal.reason);
+	} else {
+		request.signal?.addEventListener('abort', onClientAbort, { once: true });
+	}
+
+	const headerTimer = setTimeout(() => {
+		controller.abort(new DOMException('Internet Archive response headers timed out', 'TimeoutError'));
+	}, _UPSTREAM_HEADERS_TIMEOUT_MS);
+
 	try {
 		const upstream = await fetch(mp3Url, {
 			headers,
-			signal: AbortSignal.timeout(20000)
+			signal: controller.signal
 		});
+		clearTimeout(headerTimer);
+
 		if (!upstream.ok && upstream.status !== 206) {
+			request.signal?.removeEventListener('abort', onClientAbort);
 			throw error(502, `Internet Archive returned ${upstream.status}`);
 		}
 
@@ -45,6 +63,8 @@ export const GET: RequestHandler = async ({ url, request }) => {
 			headers: resHeaders
 		});
 	} catch (err) {
+		clearTimeout(headerTimer);
+		request.signal?.removeEventListener('abort', onClientAbort);
 		if (err && typeof err === 'object' && 'status' in err) throw err;
 		throw error(503, 'Internet Archive audio stream unavailable');
 	}

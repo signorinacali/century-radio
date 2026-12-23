@@ -1,4 +1,4 @@
-import { CenturyAudioGraph } from '$lib/audio/dspGraph';
+import { CenturyAudioGraph, type StreamErrorReason } from '$lib/audio/dspGraph';
 import { computeCenturyDate, createSampleBroadcastDay } from '$lib/data/sampleBroadcast';
 import {
 	computeSignalLock,
@@ -21,7 +21,8 @@ export type AudioPlaybackState =
 	| 'playing_voice'
 	| 'playing_intro'
 	| 'playing_78rpm'
-	| 'fallback';
+	| 'fallback'
+	| 'stream_error';
 
 export interface KfoxStreamTrack extends ArchiveTrack {
 	scheduledOffsetSec: number;
@@ -64,6 +65,11 @@ class RadioStore {
 	kfoxIndex = $state(0);
 	kfoxElapsedSec = $state(0);
 	kfoxLoading = $state(false);
+	kfoxError = $state<string | null>(null);
+	kfoxStreamError = $state<string | null>(null);
+
+	private static readonly MAX_KFOX_CONSECUTIVE_ERRORS = 3;
+	private kfoxConsecutiveErrors = 0;
 
 	// WCC-MARCONI Live Decoded CW Tape
 	morseTape = $state('');
@@ -213,10 +219,10 @@ class RadioStore {
 		}
 	}
 
-	async loadKfoxStream(targetDate: string): Promise<void> {
+	async loadKfoxStream(targetDate: string, force = false): Promise<void> {
 		const year = Number(targetDate.slice(0, 4)) || 1926;
 		const key = `${year}:${targetDate}`;
-		if (this.loadedKfoxKey === key && this.kfoxPlaylist.length > 0) return;
+		if (!force && this.loadedKfoxKey === key && this.kfoxPlaylist.length > 0) return;
 
 		this.kfoxFetchController?.abort();
 		const controller = new AbortController();
@@ -224,17 +230,22 @@ class RadioStore {
 		const seq = ++this.kfoxFetchSeq;
 
 		this.kfoxLoading = true;
+		this.kfoxError = null;
 		try {
 			const res = await fetch(
 				`/api/music-stream?year=${encodeURIComponent(String(year))}&date=${encodeURIComponent(targetDate)}`,
 				{ signal: controller.signal }
 			);
+			if (seq !== this.kfoxFetchSeq) return;
 			if (res.ok) {
 				const data = (await res.json()) as { tracks?: KfoxStreamTrack[]; totalDurationSec?: number };
 				if (seq !== this.kfoxFetchSeq) return;
 				if (data.tracks?.length) {
 					this.kfoxPlaylist = data.tracks;
 					this.loadedKfoxKey = key;
+					this.kfoxError = null;
+					this.kfoxStreamError = null;
+					this.kfoxConsecutiveErrors = 0;
 
 					if (this.liveMode && data.totalDurationSec && data.totalDurationSec > 0) {
 						const now = new Date();
@@ -250,18 +261,51 @@ class RadioStore {
 						this.kfoxIndex = 0;
 						this.kfoxElapsedSec = 0;
 					}
+				} else {
+					this.kfoxError = 'No 1920s Great 78 recordings were returned for this date.';
 				}
+			} else {
+				this.kfoxError = `Great 78 Archive playlist unavailable (HTTP ${res.status}).`;
 			}
-		} catch {
-			// Keep existing playlist if offline or aborted
+		} catch (err) {
+			const isAbort =
+				controller.signal.aborted ||
+				(err instanceof DOMException && err.name === 'AbortError') ||
+				(err instanceof Error && err.name === 'AbortError');
+			if (!isAbort && seq === this.kfoxFetchSeq) {
+				this.kfoxError =
+					'Unable to reach the Great 78 Archive catalog. Check your connection and try again.';
+			}
 		} finally {
 			if (seq === this.kfoxFetchSeq) {
 				this.kfoxFetchController = null;
 				this.kfoxLoading = false;
-				if (this.power === 'ON' && this.signalLock.nearestStation?.programMode === 'music_78') {
+				if (
+					this.power === 'ON' &&
+					this.signalLock.nearestStation?.programMode === 'music_78' &&
+					this.kfoxPlaylist.length > 0 &&
+					!this.kfoxError
+				) {
 					void this.triggerKfoxTrack(this.liveMode ? this.kfoxElapsedSec : 0);
 				}
 			}
+		}
+	}
+
+	async retryKfoxStream(): Promise<void> {
+		this.kfoxConsecutiveErrors = 0;
+		this.kfoxError = null;
+		this.kfoxStreamError = null;
+		this.lastTriggeredKey = null;
+
+		if (this.kfoxPlaylist.length === 0) {
+			this.loadedKfoxKey = null;
+			await this.loadKfoxStream(this.targetCenturyDate, true);
+			return;
+		}
+
+		if (this.power === 'ON' && this.signalLock.nearestStation?.programMode === 'music_78') {
+			await this.triggerKfoxTrack(0);
 		}
 	}
 
@@ -308,6 +352,8 @@ class RadioStore {
 			this.isPaused = false;
 			this.ttsStatus = 'idle';
 			this.audioState = 'idle';
+			this.kfoxConsecutiveErrors = 0;
+			this.kfoxStreamError = null;
 			this.lastTriggeredKey = null;
 			this.audio.stopCurrentAudio();
 			this.stopSpeech();
@@ -447,6 +493,9 @@ class RadioStore {
 		this.stationSegmentIndices['2lo'] = 0;
 		this.loadedDates = { wcrn: null, wgn: null, '2lo': null };
 		this.loadedKfoxKey = null;
+		this.kfoxError = null;
+		this.kfoxStreamError = null;
+		this.kfoxConsecutiveErrors = 0;
 		this.segmentElapsedSec = 0;
 		this.lastTriggeredKey = null;
 		this.morseTape = '';
@@ -468,6 +517,8 @@ class RadioStore {
 				this.kfoxIndex = idx >= 0 ? idx : 0;
 				const tr = this.kfoxPlaylist[this.kfoxIndex];
 				this.kfoxElapsedSec = Math.max(0, cyclePos - tr.scheduledOffsetSec);
+				this.kfoxConsecutiveErrors = 0;
+				this.kfoxStreamError = null;
 				this.lastTriggeredKey = null;
 				if (this.power === 'ON') {
 					void this.triggerKfoxTrack(this.kfoxElapsedSec);
@@ -512,6 +563,8 @@ class RadioStore {
 		this.liveMode = false;
 		this.kfoxIndex = index;
 		this.kfoxElapsedSec = 0;
+		this.kfoxConsecutiveErrors = 0;
+		this.kfoxStreamError = null;
 		this.lastTriggeredKey = null;
 		if (this.power === 'ON') {
 			void this.triggerKfoxTrack(0);
@@ -523,6 +576,8 @@ class RadioStore {
 		this.liveMode = false;
 		this.kfoxIndex = (this.kfoxIndex + 1) % this.kfoxPlaylist.length;
 		this.kfoxElapsedSec = 0;
+		this.kfoxConsecutiveErrors = 0;
+		this.kfoxStreamError = null;
 		this.lastTriggeredKey = null;
 		if (this.power === 'ON') {
 			void this.triggerKfoxTrack(0);
@@ -534,6 +589,8 @@ class RadioStore {
 		this.liveMode = false;
 		this.kfoxIndex = (this.kfoxIndex - 1 + this.kfoxPlaylist.length) % this.kfoxPlaylist.length;
 		this.kfoxElapsedSec = 0;
+		this.kfoxConsecutiveErrors = 0;
+		this.kfoxStreamError = null;
 		this.lastTriggeredKey = null;
 		if (this.power === 'ON') {
 			void this.triggerKfoxTrack(0);
@@ -595,6 +652,8 @@ class RadioStore {
 		}
 
 		if (nextStationId !== prevStationId && this.power === 'ON' && this.signalLock.signalStrength >= 0.55) {
+			this.kfoxConsecutiveErrors = 0;
+			this.kfoxStreamError = null;
 			this.lastTriggeredKey = null;
 			void this.triggerCurrentModeAudio(this.liveMode ? this.segmentElapsedSec : 0);
 		}
@@ -711,7 +770,9 @@ class RadioStore {
 		if (this.power !== 'ON') return;
 		this.isPaused = false;
 		if (this.kfoxPlaylist.length === 0) {
-			await this.loadKfoxStream(this.targetCenturyDate);
+			if (!this.kfoxLoading && !this.kfoxError) {
+				await this.loadKfoxStream(this.targetCenturyDate);
+			}
 			return;
 		}
 		const track = this.currentKfoxTrack;
@@ -721,6 +782,7 @@ class RadioStore {
 		if (this.lastTriggeredKey === key) return;
 		this.lastTriggeredKey = key;
 
+		this.kfoxStreamError = null;
 		this.stopSpeech();
 		this.audio.stopCurrentAudio();
 		this.ttsStatus = 'streaming';
@@ -731,27 +793,77 @@ class RadioStore {
 			this.audio.playVinylNeedleDrop();
 		}
 
+		let errorHandled = false;
+		const handleStreamFailure = (reason: StreamErrorReason) => {
+			if (errorHandled) return;
+			if (
+				this.power !== 'ON' ||
+				this.signalLock.nearestStation?.programMode !== 'music_78' ||
+				this.lastTriggeredKey !== key
+			) {
+				return;
+			}
+			errorHandled = true;
+			this.kfoxConsecutiveErrors += 1;
+
+			if (this.kfoxConsecutiveErrors >= RadioStore.MAX_KFOX_CONSECUTIVE_ERRORS) {
+				this.audio.stopCurrentAudio();
+				this.audioState = 'stream_error';
+				this.ttsStatus = 'fallback';
+				this.kfoxStreamError =
+					reason === 'stalled'
+						? 'Great 78 Archive stream stalled across multiple discs. Retry when the archive responds.'
+						: 'Great 78 Archive audio is temporarily unavailable after 3 failed discs.';
+				return;
+			}
+
+			this.kfoxIndex = (this.kfoxIndex + 1) % this.kfoxPlaylist.length;
+			this.kfoxElapsedSec = 0;
+			this.lastTriggeredKey = null;
+			void this.triggerKfoxTrack(0);
+		};
+
 		const started = await this.audio.playStreamUrl(track.audioUrl, {
 			startOffsetSec,
 			onLoaded: (dur) => {
+				if (this.lastTriggeredKey !== key) return;
+				this.kfoxConsecutiveErrors = 0;
+				this.kfoxStreamError = null;
 				this.activeTrackDurationSec = dur;
 				this.audioState = 'playing_78rpm';
 			},
+			onBufferingChange: (buffering) => {
+				if (this.power !== 'ON' || this.lastTriggeredKey !== key) return;
+				if (buffering) {
+					this.audioState = 'buffering';
+				} else if (this.audioState === 'buffering') {
+					this.audioState = 'playing_78rpm';
+				}
+			},
 			onEnded: () => {
-				if (this.power === 'ON' && this.signalLock.nearestStation?.programMode === 'music_78') {
+				if (
+					this.power === 'ON' &&
+					this.signalLock.nearestStation?.programMode === 'music_78' &&
+					this.lastTriggeredKey === key
+				) {
+					this.kfoxConsecutiveErrors = 0;
 					this.kfoxIndex = (this.kfoxIndex + 1) % this.kfoxPlaylist.length;
 					this.kfoxElapsedSec = 0;
 					this.lastTriggeredKey = null;
 					void this.triggerKfoxTrack(0);
 				}
+			},
+			onError: (reason) => {
+				handleStreamFailure(reason);
 			}
 		});
 
+		if (this.lastTriggeredKey !== key) return;
+
 		if (started) {
 			this.audioState = 'playing_78rpm';
-		} else {
-			this.audioState = 'fallback';
-			this.ttsStatus = 'fallback';
+		} else if (!errorHandled) {
+			handleStreamFailure('error');
 		}
 	}
 
@@ -801,24 +913,45 @@ class RadioStore {
 				if (archiveOffset < 1) {
 					this.audio.playVinylNeedleDrop();
 				}
+				let archiveFailed = false;
+				const handleArchiveFailure = () => {
+					if (archiveFailed || this.power !== 'ON' || this.lastTriggeredKey !== key) return;
+					archiveFailed = true;
+					this.audio.stopCurrentAudio();
+					this.audioState = 'fallback';
+					this.ttsStatus = 'fallback';
+				};
+
 				const streamed = await this.audio.playStreamUrl(seg.audio.url, {
 					startOffsetSec: archiveOffset,
 					onLoaded: (dur) => {
+						if (this.lastTriggeredKey !== key) return;
 						this.activeTrackDurationSec = dur;
 						this.audioState = 'playing_78rpm';
+					},
+					onBufferingChange: (buffering) => {
+						if (this.power !== 'ON' || this.lastTriggeredKey !== key) return;
+						if (buffering) {
+							this.audioState = 'buffering';
+						} else if (this.audioState === 'buffering') {
+							this.audioState = 'playing_78rpm';
+						}
 					},
 					onEnded: () => {
 						if (this.power === 'ON' && this.lastTriggeredKey === key) {
 							this.advanceToNextSegment();
 						}
+					},
+					onError: () => {
+						handleArchiveFailure();
 					}
 				});
+				if (this.lastTriggeredKey !== key) return;
 				if (streamed) {
 					this.audioState = 'playing_78rpm';
 					this.prefetchNextSegment();
-				} else if (this.lastTriggeredKey === key) {
-					this.audioState = 'fallback';
-					this.ttsStatus = 'fallback';
+				} else if (!archiveFailed) {
+					handleArchiveFailure();
 				}
 			};
 
