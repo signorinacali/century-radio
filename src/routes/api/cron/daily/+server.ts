@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { env } from '$env/dynamic/private';
 import type { Config } from '@sveltejs/adapter-vercel';
 import { json } from '@sveltejs/kit';
@@ -12,13 +13,31 @@ export const config: Config = {
 	maxDuration: 60
 };
 
+const BEARER_PREFIX = 'Bearer ';
+
+function isAuthorizedBearerToken(authHeader: string | null, expectedSecret: string): boolean {
+	if (!authHeader || !authHeader.startsWith(BEARER_PREFIX)) {
+		return false;
+	}
+
+	const providedToken = authHeader.slice(BEARER_PREFIX.length);
+	if (!providedToken) {
+		return false;
+	}
+
+	const expectedDigest = createHash('sha256').update(expectedSecret, 'utf8').digest();
+	const providedDigest = createHash('sha256').update(providedToken, 'utf8').digest();
+	return timingSafeEqual(expectedDigest, providedDigest);
+}
+
 export const GET: RequestHandler = async ({ request, url }) => {
 	const secret = env.CRON_SECRET?.trim();
-	if (secret) {
-		const auth = request.headers.get('authorization');
-		if (auth !== `Bearer ${secret}`) {
-			return json({ error: 'Unauthorized' }, { status: 401 });
-		}
+	if (!secret) {
+		return json({ error: 'Server configuration error' }, { status: 500 });
+	}
+
+	if (!isAuthorizedBearerToken(request.headers.get('authorization'), secret)) {
+		return json({ error: 'Unauthorized' }, { status: 401 });
 	}
 
 	const dates = [computeCenturyDate(0, 100), computeCenturyDate(1, 100)];
