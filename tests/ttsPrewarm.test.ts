@@ -12,6 +12,7 @@ const blobMocks = vi.hoisted(() => {
 		BlobNotFoundError: MockBlobNotFoundError,
 		get: vi.fn(),
 		head: vi.fn(),
+		list: vi.fn(),
 		put: vi.fn()
 	};
 });
@@ -20,6 +21,7 @@ vi.mock('@vercel/blob', () => ({
 	BlobNotFoundError: blobMocks.BlobNotFoundError,
 	get: blobMocks.get,
 	head: blobMocks.head,
+	list: blobMocks.list,
 	put: blobMocks.put
 }));
 
@@ -86,6 +88,7 @@ describe('TTS pre-warm', () => {
 		clearMemoryCaches();
 		blobMocks.get.mockReset();
 		blobMocks.head.mockReset();
+		blobMocks.list.mockReset();
 		blobMocks.put.mockReset();
 		blobMocks.get.mockResolvedValue(null);
 	});
@@ -176,13 +179,16 @@ describe('TTS pre-warm', () => {
 		delete process.env.BLOB_READ_WRITE_TOKEN;
 	});
 
-	it('checks existing prewarmed MP3s via head() without calling get() to download audio', async () => {
+	it('checks existing prewarmed MP3s via list() prefix listing without calling get() to download audio', async () => {
 		const day = buildDeterministicBroadcast('1926-07-19', sampleFacts, 'wcrn');
 		const expectedRequests = listTtsRequestsForDay(day);
 		await setCachedJson(buildBroadcastCacheKey('1926-07-19', 'wcrn'), day);
 
-		process.env.BLOB_READ_WRITE_TOKEN = 'test-token-prewarm-head';
-		blobMocks.head.mockResolvedValue({ pathname: 'tts/mock.mp3', size: 12345 });
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-token-prewarm-list';
+		blobMocks.list.mockResolvedValueOnce({
+			blobs: expectedRequests.map((r) => ({ pathname: buildTtsCacheKey(r) })),
+			hasMore: false
+		});
 
 		const result = await prewarmBroadcastDayTts('1926-07-19', 'wcrn');
 
@@ -191,7 +197,7 @@ describe('TTS pre-warm', () => {
 		expect(result.cached).toBe(expectedRequests.length);
 		expect(result.synthesized).toBe(0);
 		expect(result.failed).toBe(0);
-		expect(blobMocks.head).toHaveBeenCalledTimes(expectedRequests.length);
+		expect(blobMocks.list).toHaveBeenCalledTimes(1);
 		expect(blobMocks.get).not.toHaveBeenCalled();
 	});
 

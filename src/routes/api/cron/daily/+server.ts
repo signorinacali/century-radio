@@ -14,6 +14,10 @@ export const config: Config = {
 };
 
 const BEARER_PREFIX = 'Bearer ';
+/** Leave 8s of safety headroom inside Vercel's 60s maxDuration. */
+const INVOCATION_DEADLINE_MS = 52000;
+/** Skip TTS prewarm if less than 3s remain after broadcast generation. */
+const MIN_PREWARM_BUDGET_MS = 3000;
 
 function isAuthorizedBearerToken(authHeader: string | null, expectedSecret: string): boolean {
 	if (!authHeader || !authHeader.startsWith(BEARER_PREFIX)) {
@@ -31,6 +35,9 @@ function isAuthorizedBearerToken(authHeader: string | null, expectedSecret: stri
 }
 
 export const GET: RequestHandler = async ({ request, url }) => {
+	const invocationStart = Date.now();
+	const invocationDeadlineAt = invocationStart + INVOCATION_DEADLINE_MS;
+
 	const secret = env.CRON_SECRET?.trim();
 	if (!secret) {
 		return json({ error: 'Server configuration error' }, { status: 500 });
@@ -43,16 +50,31 @@ export const GET: RequestHandler = async ({ request, url }) => {
 	const dates = [computeCenturyDate(0, 100), computeCenturyDate(1, 100)];
 	const stations: StationId[] = ['wcrn', 'wgn', '2lo'];
 
-	// Pre-warm TTS first: cached broadcast days are cheap, and their synthesized
-	// audio persists in Blob even if a later cold broadcast generation times out.
-	const ttsResults = await prewarmTtsForStations(dates, stations, 40000);
+	// Generate today's + tomorrow's broadcasts first so cold days receive the full
+	// invocation window instead of being starved behind TTS prewarming.
+	// allSettled ensures one slow cold day does not fail the whole run.
+	const generated = await Promise.allSettled(
+		dates.flatMap((date) => stations.map((station) => getOrCreateBroadcastDay(date, station)))
+	);
+	const prewarmed = generated.map((r, i) => {
+		const date = dates[Math.floor(i / stations.length)];
+		const station = stations[i % stations.length];
+		return r.status === 'fulfilled' ? `${r.value.stationId}:${r.value.id}` : `${station}:${date}(failed)`;
+	});
+
+	// Pre-warm TTS with whatever wall-clock budget remains before the shared deadline.
+	const remainingBudgetMs = invocationDeadlineAt - Date.now();
+	const skippedPrewarm = remainingBudgetMs < MIN_PREWARM_BUDGET_MS;
+	const ttsResults = skippedPrewarm
+		? {}
+		: await prewarmTtsForStations(dates, stations, remainingBudgetMs);
 	const blobErrorAfterPrewarm = getLastBlobError();
 
 	const ttsSummary = {
 		synthesized: 0,
 		cached: 0,
 		failed: 0,
-		incomplete: false,
+		incomplete: skippedPrewarm,
 		reasons: [] as string[]
 	};
 	for (const key of Object.keys(ttsResults)) {
@@ -63,17 +85,6 @@ export const GET: RequestHandler = async ({ request, url }) => {
 		if (r.incomplete) ttsSummary.incomplete = true;
 		if (r.reason && !ttsSummary.reasons.includes(r.reason)) ttsSummary.reasons.push(r.reason);
 	}
-
-	// Generate today's + tomorrow's broadcasts. allSettled so one slow cold day
-	// does not fail the whole run; whatever finished is already persisted in Blob.
-	const generated = await Promise.allSettled(
-		dates.flatMap((date) => stations.map((station) => getOrCreateBroadcastDay(date, station)))
-	);
-	const prewarmed = generated.map((r, i) => {
-		const date = dates[Math.floor(i / stations.length)];
-		const station = stations[i % stations.length];
-		return r.status === 'fulfilled' ? `${r.value.stationId}:${r.value.id}` : `${station}:${date}(failed)`;
-	});
 
 	return json({
 		ok: true,

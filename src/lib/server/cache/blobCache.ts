@@ -1,5 +1,5 @@
 import { env } from '$env/dynamic/private';
-import { BlobNotFoundError, get, head, put } from '@vercel/blob';
+import { BlobNotFoundError, get, head, list, put } from '@vercel/blob';
 
 interface LruEntry<V> {
 	value: V;
@@ -81,6 +81,10 @@ export class BoundedLruCache<V> {
 	clear(): void {
 		this.map.clear();
 		this.totalBytes = 0;
+	}
+
+	keys(): IterableIterator<string> {
+		return this.map.keys();
 	}
 }
 
@@ -239,6 +243,37 @@ export async function getCachedAudioStream(key: string): Promise<CachedAudioStre
 		lastBlobError = err instanceof Error ? err.message : String(err);
 		return null;
 	}
+}
+
+export async function listCachedAudioKeys(prefix: string): Promise<Set<string>> {
+	const keys = new Set<string>();
+	for (const key of memoryBinaryCache.keys()) {
+		if (key.startsWith(prefix)) {
+			keys.add(key);
+		}
+	}
+	const token = getBlobToken();
+	if (!token) return keys;
+
+	try {
+		let cursor: string | undefined;
+		do {
+			const page = await list({
+				prefix,
+				cursor,
+				token,
+				abortSignal: AbortSignal.timeout(30000)
+			});
+			for (const blob of page.blobs) {
+				keys.add(blob.pathname);
+			}
+			cursor = page.hasMore ? page.cursor : undefined;
+		} while (cursor);
+	} catch (err) {
+		lastBlobError = err instanceof Error ? err.message : String(err);
+	}
+
+	return keys;
 }
 
 export async function hasCachedBlob(key: string): Promise<boolean> {
