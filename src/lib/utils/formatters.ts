@@ -1,5 +1,5 @@
-import type { AudioPlaybackState } from '$lib/state/radioStore.svelte';
-import type { PowerState } from '$lib/state/radioStore.svelte';
+import type { AudioPlaybackState, PowerState } from '$lib/state/radioStore.svelte';
+import type { StationPreset } from '$lib/types/broadcast';
 
 export function formatClockSec(totalSec: number): string {
 	const safe = Math.max(0, Math.floor(totalSec));
@@ -11,21 +11,25 @@ export function formatClockSec(totalSec: number): string {
 export function formatAudioStatusLabel(
 	power: PowerState,
 	audioState: AudioPlaybackState,
-	isSignalLocked = true
+	isSignalLocked = true,
+	stationMode?: StationPreset['programMode'] | null
 ): string {
 	if (power === 'OFF') return 'STANDBY';
 	if (power === 'WARMING_UP') return 'TUBES WARMING';
+	const isMusic78 = stationMode === 'music_78';
 	switch (audioState) {
 		case 'buffering':
-			return 'BUFFERING WIRE…';
+			return isMusic78 ? 'BUFFERING ARCHIVE…' : 'BUFFERING WIRE…';
 		case 'playing_intro':
 			return 'ON AIR • HOST INTRO';
 		case 'playing_voice':
 			return 'ON AIR • VOICE';
 		case 'playing_78rpm':
 			return '78RPM TURNTABLE';
+		case 'stream_error':
+			return 'ARCHIVE UNAVAILABLE';
 		case 'fallback':
-			return 'TRANSCRIPT / SPEECH';
+			return isMusic78 ? 'ARCHIVE UNAVAILABLE' : 'TRANSCRIPT / SPEECH';
 		default:
 			return isSignalLocked ? 'CARRIER LOCKED' : 'INTER-CARRIER STATIC';
 	}

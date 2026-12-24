@@ -2,10 +2,16 @@ import type { SignalLockResult } from '$lib/physics/dialPhysics';
 import type { StationPreset } from '$lib/types/broadcast';
 import { encodeMorseSymbols, type MorseSymbolEvent } from './morseEncoder';
 
+export type StreamErrorReason = 'error' | 'stalled';
+
+export const STREAM_STALL_TIMEOUT_MS = 12_000;
+
 export interface AudioPlayOptions {
 	startOffsetSec?: number;
 	onLoaded?: (durationSec: number) => void;
 	onEnded?: () => void;
+	onError?: (reason: StreamErrorReason) => void;
+	onBufferingChange?: (buffering: boolean) => void;
 }
 
 export interface PlaybackProgress {
@@ -96,6 +102,7 @@ export class CenturyAudioGraph {
 	private streamElement: HTMLAudioElement | null = null;
 	private streamMediaSource: MediaElementAudioSourceNode | null = null;
 	private isStreamActive = false;
+	private streamStallTimer: ReturnType<typeof setTimeout> | null = null;
 
 	// Auxiliary station generators (Morse CW + Arlington NAA 1 Hz Time Signal)
 	private auxTimer: number | null = null;
@@ -527,6 +534,7 @@ export class CenturyAudioGraph {
 		if (!this.ctx) return false;
 
 		if (this.isStreamActive && this.streamElement) {
+			this.clearStreamStallTimer();
 			this.streamElement.pause();
 			return true;
 		}
@@ -651,9 +659,27 @@ export class CenturyAudioGraph {
 		this.currentAudioSource = source;
 	}
 
+	private clearStreamStallTimer(): void {
+		if (this.streamStallTimer !== null) {
+			clearTimeout(this.streamStallTimer);
+			this.streamStallTimer = null;
+		}
+	}
+
+	private clearStreamElementHandlers(el: HTMLAudioElement): void {
+		el.onloadedmetadata = null;
+		el.onended = null;
+		el.onerror = null;
+		el.onwaiting = null;
+		el.onstalled = null;
+		el.onplaying = null;
+		el.oncanplay = null;
+	}
+
 	stopCurrentAudio(): void {
 		this.playbackToken++;
 		this.isStreamActive = false;
+		this.clearStreamStallTimer();
 		this.activeBuffer = null;
 		this.activeBufferDurationSec = 0;
 		this.activeBufferPaused = false;
@@ -675,9 +701,7 @@ export class CenturyAudioGraph {
 			this.currentAudioSource = null;
 		}
 		if (this.streamElement) {
-			this.streamElement.onloadedmetadata = null;
-			this.streamElement.onended = null;
-			this.streamElement.onerror = null;
+			this.clearStreamElementHandlers(this.streamElement);
 			this.streamElement.pause();
 			this.streamElement.removeAttribute('src');
 			this.streamElement.load();
@@ -735,6 +759,42 @@ export class CenturyAudioGraph {
 
 			const el = this.streamElement;
 			this.isStreamActive = true;
+			let errorReported = false;
+
+			const reportStreamError = (reason: StreamErrorReason) => {
+				if (errorReported || token !== this.playbackToken) return;
+				errorReported = true;
+				this.clearStreamStallTimer();
+				this.isStreamActive = false;
+				this.clearStreamElementHandlers(el);
+				el.pause();
+				el.removeAttribute('src');
+				el.load();
+				opts.onBufferingChange?.(false);
+				opts.onError?.(reason);
+			};
+
+			const armStallTimer = () => {
+				if (token !== this.playbackToken || !this.isStreamActive || el.paused) return;
+				if (this.streamStallTimer !== null) return;
+				this.streamStallTimer = setTimeout(() => {
+					this.streamStallTimer = null;
+					if (token !== this.playbackToken || !this.isStreamActive || el.paused) return;
+					reportStreamError('stalled');
+				}, STREAM_STALL_TIMEOUT_MS);
+			};
+
+			const handleBufferingStart = () => {
+				if (token !== this.playbackToken || !this.isStreamActive || el.paused) return;
+				opts.onBufferingChange?.(true);
+				armStallTimer();
+			};
+
+			const handleBufferingEnd = () => {
+				if (token !== this.playbackToken || !this.isStreamActive) return;
+				this.clearStreamStallTimer();
+				opts.onBufferingChange?.(false);
+			};
 
 			el.onloadedmetadata = () => {
 				if (token !== this.playbackToken) return;
@@ -751,23 +811,29 @@ export class CenturyAudioGraph {
 				}
 			};
 
+			el.onwaiting = handleBufferingStart;
+			el.onstalled = handleBufferingStart;
+			el.onplaying = handleBufferingEnd;
+			el.oncanplay = handleBufferingEnd;
+
 			el.onended = () => {
 				if (token !== this.playbackToken) return;
+				this.clearStreamStallTimer();
 				this.isStreamActive = false;
+				opts.onBufferingChange?.(false);
 				opts.onEnded?.();
 			};
 
 			el.onerror = () => {
-				if (token !== this.playbackToken) return;
-				this.isStreamActive = false;
-				opts.onEnded?.();
+				reportStreamError('error');
 			};
 
 			el.src = url;
 			await el.play();
-			return token === this.playbackToken;
+			return token === this.playbackToken && this.isStreamActive;
 		} catch {
 			if (token === this.playbackToken) {
+				this.clearStreamStallTimer();
 				this.isStreamActive = false;
 			}
 			return false;
