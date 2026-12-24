@@ -1,15 +1,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const mocked = vi.hoisted(() => ({
-	getCachedAudio: null as null | ReturnType<typeof vi.fn>,
-	getCachedAudioStream: null as null | ReturnType<typeof vi.fn>,
-	getCachedJson: null as null | ReturnType<typeof vi.fn>,
-	listCachedAudioKeys: null as null | ReturnType<typeof vi.fn>,
-	setCachedAudio: null as null | ReturnType<typeof vi.fn>,
-	getOrCreateBroadcastDay: null as null | ReturnType<typeof vi.fn>,
-	synthesizeDeepgramSpeech: null as null | ReturnType<typeof vi.fn>,
-	synthesizeBroadcastScript: null as null | ReturnType<typeof vi.fn>,
-	real: {} as Record<string, (...args: unknown[]) => unknown>
+const { mockEnv, mocked } = vi.hoisted(() => ({
+	mockEnv: {} as Record<string, string | undefined>,
+	mocked: {
+		getCachedAudio: null as null | ReturnType<typeof vi.fn>,
+		getCachedAudioStream: null as null | ReturnType<typeof vi.fn>,
+		getCachedJson: null as null | ReturnType<typeof vi.fn>,
+		listCachedAudioKeys: null as null | ReturnType<typeof vi.fn>,
+		setCachedAudio: null as null | ReturnType<typeof vi.fn>,
+		getOrCreateBroadcastDay: null as null | ReturnType<typeof vi.fn>,
+		synthesizeDeepgramSpeech: null as null | ReturnType<typeof vi.fn>,
+		synthesizeBroadcastScript: null as null | ReturnType<typeof vi.fn>,
+		real: {} as Record<string, (...args: unknown[]) => unknown>
+	}
+}));
+
+vi.mock('$env/dynamic/private', () => ({
+	env: mockEnv
 }));
 
 vi.mock('../src/lib/server/cache/blobCache', async (importOriginal) => {
@@ -410,7 +417,7 @@ describe('TTS pre-warm', () => {
 
 		// Cache hit path
 		const cachedBytes = new Uint8Array([42, 43]);
-		mocked.getCachedAudio!.mockResolvedValueOnce(cachedBytes);
+		mocked.getCachedAudioStream!.mockResolvedValueOnce({ kind: 'bytes', bytes: cachedBytes });
 		const hit = await resolveTtsAudio(firstMain);
 		expect(hit.ok).toBe(true);
 		if (hit.ok) {
@@ -420,7 +427,7 @@ describe('TTS pre-warm', () => {
 		expect(mocked.getOrCreateBroadcastDay).not.toHaveBeenCalled();
 
 		// Cache miss path
-		mocked.getCachedAudio!.mockResolvedValueOnce(null);
+		mocked.getCachedAudioStream!.mockResolvedValueOnce(null);
 		mocked.getOrCreateBroadcastDay!.mockResolvedValueOnce(day);
 		mocked.synthesizeBroadcastScript!.mockResolvedValueOnce(new Uint8Array([99]));
 		mocked.setCachedAudio!.mockResolvedValueOnce(undefined);
@@ -430,7 +437,7 @@ describe('TTS pre-warm', () => {
 		if (miss.ok) {
 			expect(miss.fromCache).toBe(false);
 		}
-		expect(mocked.getCachedAudio).toHaveBeenCalledTimes(2);
+		expect(mocked.getCachedAudioStream).toHaveBeenCalledTimes(2);
 		expect(mocked.getOrCreateBroadcastDay).toHaveBeenCalledTimes(1);
 	});
 
@@ -459,7 +466,7 @@ describe('TTS pre-warm', () => {
 			return new Set(day ? listTtsRequestsForDay(day).map((r) => buildTtsCacheKey(r)) : []);
 		});
 
-		process.env.CRON_SECRET = 'test-cron-secret';
+		mockEnv.CRON_SECRET = 'test-cron-secret';
 		const runCron = (debug = false) =>
 			dailyCronGet({
 				request: new Request('https://example.test/api/cron/daily', { headers: { authorization: 'Bearer test-cron-secret' } }),
