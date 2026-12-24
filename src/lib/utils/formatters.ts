@@ -8,7 +8,11 @@ export function formatClockSec(totalSec: number): string {
 	return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-export function formatAudioStatusLabel(power: PowerState, audioState: AudioPlaybackState): string {
+export function formatAudioStatusLabel(
+	power: PowerState,
+	audioState: AudioPlaybackState,
+	isSignalLocked = true
+): string {
 	if (power === 'OFF') return 'STANDBY';
 	if (power === 'WARMING_UP') return 'TUBES WARMING';
 	switch (audioState) {
@@ -23,7 +27,7 @@ export function formatAudioStatusLabel(power: PowerState, audioState: AudioPlayb
 		case 'fallback':
 			return 'TRANSCRIPT / SPEECH';
 		default:
-			return 'CARRIER LOCKED';
+			return isSignalLocked ? 'CARRIER LOCKED' : 'INTER-CARRIER STATIC';
 	}
 }
 

@@ -93,8 +93,8 @@
 	<!-- Accessible Live Status Announcement -->
 	<div class="visually-hidden" aria-live="polite" aria-atomic="true">
 		{#if radio.power === 'ON'}
-			{radio.signalLock.nearestStation
-				? `Tuned to ${radio.signalLock.nearestStation.callsign} at ${Math.round(radio.frequencyKHz)} kilohertz, ${radio.broadcastDay.id}`
+			{radio.isSignalLocked
+				? `Tuned to ${radio.activeStationMeta.callsign} at ${Math.round(radio.frequencyKHz)} kilohertz, ${radio.broadcastDay.id}`
 				: `Static at ${Math.round(radio.frequencyKHz)} kilohertz`}
 		{/if}
 	</div>

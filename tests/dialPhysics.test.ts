@@ -3,10 +3,45 @@ import {
 	AM_MAX_KHZ,
 	AM_MIN_KHZ,
 	computeSignalLock,
-	DialPhysicsController
+	DEFAULT_STATIONS,
+	DETENT_RANGE_KHZ,
+	DialPhysicsController,
+	SIGNAL_LOCK_THRESHOLD
 } from '../src/lib/physics/dialPhysics';
 
 describe('computeSignalLock', () => {
+	it('exports SIGNAL_LOCK_THRESHOLD as 0.50 and keeps detent edge above lock threshold', () => {
+		expect(SIGNAL_LOCK_THRESHOLD).toBe(0.5);
+		const detentEdge = computeSignalLock(710 + DETENT_RANGE_KHZ);
+		expect(detentEdge.signalStrength).toBeGreaterThan(SIGNAL_LOCK_THRESHOLD);
+	});
+
+	it('populates canonical locations for all six DEFAULT_STATIONS', () => {
+		const byCallsign = Object.fromEntries(DEFAULT_STATIONS.map((s) => [s.callsign, s.location]));
+		expect(byCallsign).toEqual({
+			'WCC-MARCONI': 'Chatham, MA',
+			'WCRN-AM': 'New York, NY',
+			'2LO': 'London, England',
+			'WGN-MIDWEST': 'Chicago, IL',
+			'NAA-TIME': 'Arlington, VA',
+			'KFOX-78': '78rpm Archive'
+		});
+	});
+
+	it('preserves nearestStation above 0.12 for DSP crossfade while crossing SIGNAL_LOCK_THRESHOLD between 0.49 and 0.50', () => {
+		// At 10.15 kHz off 710 kHz: exp(-(10.15^2)/(2*8.5^2)) ~= 0.490
+		const justBelowLock = computeSignalLock(720.15);
+		expect(justBelowLock.nearestStation?.callsign).toBe('WCRN-AM');
+		expect(justBelowLock.signalStrength).toBeCloseTo(0.49, 2);
+		expect(justBelowLock.signalStrength).toBeLessThan(SIGNAL_LOCK_THRESHOLD);
+
+		// At 10.0 kHz off 710 kHz: exp(-(10^2)/(2*8.5^2)) ~= 0.501
+		const atLock = computeSignalLock(720);
+		expect(atLock.nearestStation?.callsign).toBe('WCRN-AM');
+		expect(atLock.signalStrength).toBeCloseTo(0.5, 2);
+		expect(atLock.signalStrength).toBeGreaterThanOrEqual(SIGNAL_LOCK_THRESHOLD);
+	});
+
 	it('locks onto 710 kHz with near-1.0 signal strength and zero heterodyne whistle', () => {
 		const lock = computeSignalLock(710);
 		expect(lock.nearestStation?.callsign).toBe('WCRN-AM');

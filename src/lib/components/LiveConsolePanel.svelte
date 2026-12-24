@@ -5,15 +5,11 @@
 
 	let { variant = 'lab' }: { variant?: 'lab' | 'desk' } = $props();
 
-	const stationMode = $derived(radio.signalLock.nearestStation?.programMode ?? null);
-	const isBroadcastLocked = $derived(
-		stationMode === 'broadcast' && radio.signalLock.signalStrength >= 0.4
-	);
-	const isMusic78 = $derived(stationMode === 'music_78' && radio.signalLock.signalStrength >= 0.4);
-	const isMorse = $derived(stationMode === 'morse_code' && radio.signalLock.signalStrength >= 0.4);
-	const isTimeSignal = $derived(
-		stationMode === 'time_signal' && radio.signalLock.signalStrength >= 0.4
-	);
+	const stationMode = $derived(radio.activeStationMeta.mode);
+	const isBroadcastLocked = $derived(radio.isSignalLocked && stationMode === 'broadcast');
+	const isMusic78 = $derived(radio.isSignalLocked && stationMode === 'music_78');
+	const isMorse = $derived(radio.isSignalLocked && stationMode === 'morse_code');
+	const isTimeSignal = $derived(radio.isSignalLocked && stationMode === 'time_signal');
 
 	const activeDuration = $derived(
 		radio.activeTrackDurationSec > 0 ? radio.activeTrackDurationSec : radio.currentSegment.durationSec
@@ -60,7 +56,7 @@
 		<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--cr-border)] pb-3">
 			<div>
 				<span class="font-mono text-[11px] font-semibold tracking-widest text-[var(--cr-accent)] uppercase">
-					640 kHz · WCC-MARCONI · Chatham, Massachusetts
+					{radio.activeStationMeta.frequencyKHz} kHz · {radio.activeStationMeta.callsign} · {radio.activeStationMeta.location}
 				</span>
 				<h3 class="font-editorial mt-1 text-xl font-semibold leading-snug">
 					Transatlantic Marine &amp; Press Continuous-Wave Telegraphy
@@ -97,7 +93,7 @@
 		<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--cr-border)] pb-3">
 			<div>
 				<span class="font-mono text-[11px] font-semibold tracking-widest text-[var(--cr-accent)] uppercase">
-					980 kHz · NAA-TIME · Arlington, Virginia
+					{radio.activeStationMeta.frequencyKHz} kHz · {radio.activeStationMeta.callsign} · {radio.activeStationMeta.location}
 				</span>
 				<h3 class="font-editorial mt-1 text-xl font-semibold leading-snug">
 					United States Naval Observatory Standard Time Signal
@@ -139,7 +135,7 @@
 		<div class="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--cr-border)] pb-3">
 			<div class="min-w-0 flex-1">
 				<span class="font-mono text-[11px] font-semibold tracking-widest text-[var(--cr-accent)] uppercase">
-					1240 kHz · KFOX-78 · Continuous Shellac Turntable
+					{radio.activeStationMeta.frequencyKHz} kHz · {radio.activeStationMeta.callsign} · {radio.activeStationMeta.location}
 				</span>
 				<h3 class="font-editorial mt-1 text-2xl font-semibold leading-snug">
 					{radio.currentKfoxTrack ? radio.currentKfoxTrack.title : 'Loading 1920s Great 78 Archive...'}
@@ -207,7 +203,7 @@
 
 		<div class="mt-3">
 			<div class="mb-1 flex items-center justify-between font-mono text-[11px] text-[var(--cr-muted)]">
-				<span>{radio.isPaused ? 'PAUSED' : formatAudioStatusLabel(radio.power, radio.audioState)}</span>
+				<span>{radio.isPaused ? 'PAUSED' : formatAudioStatusLabel(radio.power, radio.audioState, radio.isSignalLocked)}</span>
 				<span>{formatClockSec(radio.kfoxElapsedSec)} / {formatClockSec(kfoxDuration)}</span>
 			</div>
 			{#if radio.audioState === 'buffering'}
@@ -278,13 +274,13 @@
 			<div class="min-w-0 flex-1">
 				<div class="flex flex-wrap items-center gap-2 font-mono text-[11px]">
 					<span class="font-semibold tracking-wider text-[var(--cr-accent)] uppercase">
-						{radio.broadcastDay.stationCallsign} · {radio.broadcastDay.targetFrequencyKHz} kHz
+						{radio.broadcastDay.stationCallsign} · {radio.broadcastDay.targetFrequencyKHz} kHz · {radio.broadcastDay.stationLocation}
 					</span>
 					<span class="rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-1.5 py-0.5 text-[10px] font-semibold uppercase">
 						{radio.currentSegment.type.replace(/_/g, ' ')}
 					</span>
 					<span class="rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-1.5 py-0.5 text-[10px] text-[var(--cr-muted)] uppercase">
-						{formatAudioStatusLabel(radio.power, radio.audioState)}
+						{formatAudioStatusLabel(radio.power, radio.audioState, radio.isSignalLocked)}
 					</span>
 					{#if radio.ttsStatus === 'fallback'}
 						<span
@@ -372,7 +368,7 @@
 			</div>
 		</div>
 
-		{#if !isBroadcastLocked && radio.signalLock.signalStrength < 0.4}
+		{#if !isBroadcastLocked && !radio.isSignalLocked}
 			<div class="mt-3 rounded-sm border border-[var(--cr-accent)]/40 bg-[var(--cr-panel)] px-3 py-2 font-mono text-xs text-[var(--cr-muted)]">
 				Inter-carrier static at {Math.round(radio.frequencyKHz)} kHz. Tune to 710 kHz (WCRN-AM), 830 kHz (2LO London), or 870 kHz (WGN-MIDWEST) for clear broadcast reception.
 			</div>
