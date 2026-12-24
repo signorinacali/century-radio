@@ -4,7 +4,13 @@ import {
 	isValidIsoDate,
 	normalizeStationId
 } from '$lib/server/broadcastService';
-import { getCachedAudio, getCachedJson, hasBlobToken, setCachedAudio } from '$lib/server/cache/blobCache';
+import {
+	getCachedAudioStream,
+	getCachedJson,
+	hasBlobToken,
+	hasCachedBlob,
+	setCachedAudio
+} from '$lib/server/cache/blobCache';
 import {
 	synthesizeBroadcastScript,
 	synthesizeDeepgramSpeech,
@@ -49,7 +55,8 @@ export function buildTtsCacheKey(req: {
 }
 
 export type ResolveTtsAudioResult =
-	| { ok: true; bytes: Uint8Array; cacheKey: string; fromCache: boolean }
+	| { ok: true; stream: ReadableStream<Uint8Array>; bytes?: never; cacheKey: string; fromCache: true }
+	| { ok: true; bytes: Uint8Array; stream?: never; cacheKey: string; fromCache: boolean }
 	| { ok: false; status: number; error: string };
 
 /**
@@ -70,9 +77,12 @@ export async function resolveTtsAudio(req: {
 	const stationId = normalizeStationId(req.stationId);
 	const cacheKey = buildTtsCacheKey({ ...req, stationId });
 
-	const cached = await getCachedAudio(cacheKey);
+	const cached = await getCachedAudioStream(cacheKey);
 	if (cached) {
-		return { ok: true, bytes: cached, cacheKey, fromCache: true };
+		if (cached.kind === 'stream') {
+			return { ok: true, stream: cached.stream, cacheKey, fromCache: true };
+		}
+		return { ok: true, bytes: cached.bytes, cacheKey, fromCache: true };
 	}
 
 	const day = await getOrCreateBroadcastDay(req.date, stationId);
@@ -232,7 +242,7 @@ export async function prewarmBroadcastDayTts(
 		}
 
 		const cacheKey = buildTtsCacheKey(request);
-		const alreadyCached = await getCachedAudio(cacheKey);
+		const alreadyCached = await hasCachedBlob(cacheKey);
 		if (alreadyCached) {
 			cached++;
 			items.push({ request, cacheKey, status: 'cached' });
@@ -242,6 +252,9 @@ export async function prewarmBroadcastDayTts(
 		// resolveTtsAudio never throws: one broken segment must not abort the batch
 		const result = await resolveTtsAudio(request);
 		if (result.ok) {
+			if (result.stream) {
+				void result.stream.cancel().catch(() => {});
+			}
 			if (result.fromCache) {
 				cached++;
 				items.push({ request, cacheKey, status: 'cached' });

@@ -1,19 +1,36 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { blobGetMock, blobPutMock } = vi.hoisted(() => ({
-	blobGetMock: vi.fn().mockResolvedValue(null),
-	blobPutMock: vi.fn().mockResolvedValue(undefined)
-}));
+const blobMocks = vi.hoisted(() => {
+	class MockBlobNotFoundError extends Error {
+		constructor() {
+			super('Vercel Blob: The requested blob does not exist');
+			this.name = 'BlobNotFoundError';
+		}
+	}
+
+	return {
+		BlobNotFoundError: MockBlobNotFoundError,
+		get: vi.fn(),
+		head: vi.fn(),
+		put: vi.fn()
+	};
+});
 
 vi.mock('@vercel/blob', () => ({
-	get: blobGetMock,
-	put: blobPutMock
+	BlobNotFoundError: blobMocks.BlobNotFoundError,
+	get: blobMocks.get,
+	head: blobMocks.head,
+	put: blobMocks.put
 }));
 
+import { buildBroadcastCacheKey } from '../src/lib/server/broadcastService';
 import {
 	assertSafeBlobKey,
+	clearMemoryCaches,
 	getCachedAudio,
+	getCachedAudioStream,
 	getCachedJson,
+	hasCachedBlob,
 	setCachedAudio,
 	setCachedJson
 } from '../src/lib/server/cache/blobCache';
@@ -25,7 +42,7 @@ import {
 	prewarmBroadcastDayTts,
 	resolveTtsAudio
 } from '../src/lib/server/tts/prewarm';
-import { GET as getTts } from '../src/routes/api/tts/+server';
+import { GET as ttsGetHandler } from '../src/routes/api/tts/+server';
 
 const sampleFacts = [
 	{
@@ -65,11 +82,18 @@ const sampleFacts = [
 ];
 
 describe('TTS pre-warm', () => {
+	beforeEach(() => {
+		clearMemoryCaches();
+		blobMocks.get.mockReset();
+		blobMocks.head.mockReset();
+		blobMocks.put.mockReset();
+		blobMocks.get.mockResolvedValue(null);
+	});
+
 	afterEach(() => {
 		// Restore in case a test mutated the environment
 		process.env.BLOB_READ_WRITE_TOKEN = '';
-		blobGetMock.mockReset().mockResolvedValue(null);
-		blobPutMock.mockReset().mockResolvedValue(undefined);
+		vi.restoreAllMocks();
 	});
 
 	it('builds cache keys byte-identical to the /api/tts format for main and intro parts', () => {
@@ -151,6 +175,99 @@ describe('TTS pre-warm', () => {
 
 		delete process.env.BLOB_READ_WRITE_TOKEN;
 	});
+
+	it('checks existing prewarmed MP3s via head() without calling get() to download audio', async () => {
+		const day = buildDeterministicBroadcast('1926-07-19', sampleFacts, 'wcrn');
+		const expectedRequests = listTtsRequestsForDay(day);
+		await setCachedJson(buildBroadcastCacheKey('1926-07-19', 'wcrn'), day);
+
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-token-prewarm-head';
+		blobMocks.head.mockResolvedValue({ pathname: 'tts/mock.mp3', size: 12345 });
+
+		const result = await prewarmBroadcastDayTts('1926-07-19', 'wcrn');
+
+		expect(result.ok).toBe(true);
+		expect(result.incomplete).toBe(false);
+		expect(result.cached).toBe(expectedRequests.length);
+		expect(result.synthesized).toBe(0);
+		expect(result.failed).toBe(0);
+		expect(blobMocks.head).toHaveBeenCalledTimes(expectedRequests.length);
+		expect(blobMocks.get).not.toHaveBeenCalled();
+	});
+
+	it('streams Blob audio directly through resolveTtsAudio and /api/tts without buffering', async () => {
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-token-stream';
+		const audioChunk = new Uint8Array([0x49, 0x44, 0x33, 0x04]);
+		const blobStream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(audioChunk);
+				controller.close();
+			}
+		});
+		blobMocks.get.mockResolvedValueOnce({
+			statusCode: 200,
+			stream: blobStream
+		});
+
+		const resolved = await resolveTtsAudio({
+			date: '1926-07-19',
+			stationId: 'wcrn',
+			segmentId: 'seg-01-id',
+			part: 'main'
+		});
+		expect(resolved.ok).toBe(true);
+		if (resolved.ok) {
+			expect(resolved.fromCache).toBe(true);
+			expect(resolved.stream).toBe(blobStream);
+			expect(resolved.bytes).toBeUndefined();
+			await resolved.stream?.cancel();
+		}
+
+		const routeStream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(audioChunk);
+				controller.close();
+			}
+		});
+		blobMocks.get.mockResolvedValueOnce({
+			statusCode: 200,
+			stream: routeStream
+		});
+
+		const response = await ttsGetHandler({
+			url: new URL('https://radio.local/api/tts?date=1926-07-19&station=wcrn&segment=seg-01-id')
+		} as Parameters<typeof ttsGetHandler>[0]);
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get('Content-Type')).toBe('audio/mpeg');
+		expect(response.headers.get('Cache-Control')).toBe('public, max-age=86400, immutable');
+		expect(response.body).toBe(routeStream);
+		const bodyBytes = new Uint8Array(await response.arrayBuffer());
+		expect(Array.from(bodyBytes)).toEqual([0x49, 0x44, 0x33, 0x04]);
+	});
+
+	it('serves in-memory cached TTS audio from /api/tts via zero-copy Buffer view', async () => {
+		const backing = new Uint8Array([0, 99, 100, 101, 102, 0]);
+		const slice = backing.subarray(1, 5);
+		const cacheKey = buildTtsCacheKey({
+			stationId: 'wcrn',
+			date: '1926-07-19',
+			segmentId: 'seg-01-id',
+			part: 'main'
+		});
+		await setCachedAudio(cacheKey, slice);
+
+		const response = await ttsGetHandler({
+			url: new URL('https://radio.local/api/tts?date=1926-07-19&station=wcrn&segment=seg-01-id')
+		} as Parameters<typeof ttsGetHandler>[0]);
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get('Content-Type')).toBe('audio/mpeg');
+		expect(response.headers.get('Cache-Control')).toBe('public, max-age=86400, immutable');
+		expect(blobMocks.get).not.toHaveBeenCalled();
+		const bodyBytes = new Uint8Array(await response.arrayBuffer());
+		expect(Array.from(bodyBytes)).toEqual([99, 100, 101, 102]);
+	});
 });
 
 function mockBlobStream(bytes: Uint8Array) {
@@ -165,10 +282,16 @@ function mockBlobStream(bytes: Uint8Array) {
 }
 
 describe('TTS segment and Blob key validation', () => {
+	beforeEach(() => {
+		clearMemoryCaches();
+		blobMocks.get.mockReset().mockResolvedValue(null);
+		blobMocks.head.mockReset();
+		blobMocks.put.mockReset().mockResolvedValue(undefined);
+	});
+
 	afterEach(() => {
 		process.env.BLOB_READ_WRITE_TOKEN = '';
-		blobGetMock.mockReset().mockResolvedValue(null);
-		blobPutMock.mockReset().mockResolvedValue(undefined);
+		vi.restoreAllMocks();
 	});
 
 	it('validates segment IDs against strict allowlist', () => {
@@ -232,13 +355,13 @@ describe('TTS segment and Blob key validation', () => {
 			part: 'main'
 		});
 		expect(badDateRes).toEqual({ ok: false, status: 400, error: 'Invalid date or segment parameter' });
-		expect(blobGetMock).not.toHaveBeenCalled();
+		expect(blobMocks.get).not.toHaveBeenCalled();
 	});
 
 	it('resolves valid seg-01-id via @vercel/blob get() in resolveTtsAudio', async () => {
 		process.env.BLOB_READ_WRITE_TOKEN = 'test-token';
 		const audioBytes = new Uint8Array([0x49, 0x44, 0x33, 0x04]);
-		blobGetMock.mockResolvedValueOnce(mockBlobStream(audioBytes));
+		blobMocks.get.mockResolvedValueOnce(mockBlobStream(audioBytes));
 
 		const res = await resolveTtsAudio({
 			date: '1926-07-20',
@@ -251,10 +374,13 @@ describe('TTS segment and Blob key validation', () => {
 		if (res.ok) {
 			expect(res.fromCache).toBe(true);
 			expect(res.cacheKey).toBe('tts/v3/wcrn/1926-07-20/seg-01-id.mp3');
-			expect(Array.from(res.bytes)).toEqual(Array.from(audioBytes));
+			const bodyBytes = res.stream
+				? new Uint8Array(await new Response(res.stream).arrayBuffer())
+				: res.bytes;
+			expect(Array.from(bodyBytes)).toEqual(Array.from(audioBytes));
 		}
-		expect(blobGetMock).toHaveBeenCalledTimes(1);
-		expect(blobGetMock).toHaveBeenCalledWith(
+		expect(blobMocks.get).toHaveBeenCalledTimes(1);
+		expect(blobMocks.get).toHaveBeenCalledWith(
 			'tts/v3/wcrn/1926-07-20/seg-01-id.mp3',
 			expect.objectContaining({ access: 'private' })
 		);
@@ -270,27 +396,27 @@ describe('TTS segment and Blob key validation', () => {
 			url.searchParams.set('station', 'wcrn');
 			url.searchParams.set('segment', seg);
 
-			await expect(getTts({ url } as Parameters<typeof getTts>[0])).rejects.toMatchObject({
+			await expect(ttsGetHandler({ url } as Parameters<typeof ttsGetHandler>[0])).rejects.toMatchObject({
 				status: 400
 			});
 		}
 
-		expect(blobGetMock).not.toHaveBeenCalled();
+		expect(blobMocks.get).not.toHaveBeenCalled();
 	});
 
 	it('serves valid seg-01-id audio in GET /api/tts', async () => {
 		process.env.BLOB_READ_WRITE_TOKEN = 'test-token';
 		const audioBytes = new Uint8Array([0xff, 0xfb, 0x90, 0x00]);
-		blobGetMock.mockResolvedValueOnce(mockBlobStream(audioBytes));
+		blobMocks.get.mockResolvedValueOnce(mockBlobStream(audioBytes));
 
 		const url = new URL('https://century.test/api/tts?date=1926-07-22&station=wcrn&segment=seg-01-id');
-		const response = await getTts({ url } as Parameters<typeof getTts>[0]);
+		const response = await ttsGetHandler({ url } as Parameters<typeof ttsGetHandler>[0]);
 
 		expect(response.status).toBe(200);
 		expect(response.headers.get('Content-Type')).toBe('audio/mpeg');
 		expect(new Uint8Array(await response.arrayBuffer())).toEqual(audioBytes);
-		expect(blobGetMock).toHaveBeenCalledTimes(1);
-		expect(blobGetMock).toHaveBeenCalledWith(
+		expect(blobMocks.get).toHaveBeenCalledTimes(1);
+		expect(blobMocks.get).toHaveBeenCalledWith(
 			'tts/v3/wcrn/1926-07-22/seg-01-id.mp3',
 			expect.objectContaining({ access: 'private' })
 		);
@@ -332,10 +458,13 @@ describe('TTS segment and Blob key validation', () => {
 			await expect(getCachedJson(key)).rejects.toThrow();
 			await expect(setCachedJson(key, { ok: true })).rejects.toThrow();
 			await expect(getCachedAudio(key)).rejects.toThrow();
+			await expect(getCachedAudioStream(key)).rejects.toThrow();
+			await expect(hasCachedBlob(key)).rejects.toThrow();
 			await expect(setCachedAudio(key, new Uint8Array([1, 2, 3]))).rejects.toThrow();
 		}
 
-		expect(blobGetMock).not.toHaveBeenCalled();
-		expect(blobPutMock).not.toHaveBeenCalled();
+		expect(blobMocks.get).not.toHaveBeenCalled();
+		expect(blobMocks.head).not.toHaveBeenCalled();
+		expect(blobMocks.put).not.toHaveBeenCalled();
 	});
 });
