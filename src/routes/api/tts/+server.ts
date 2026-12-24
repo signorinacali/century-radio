@@ -1,7 +1,7 @@
 import type { Config } from '@sveltejs/adapter-vercel';
 import { error } from '@sveltejs/kit';
 import { isValidIsoDate, normalizeStationId } from '$lib/server/broadcastService';
-import { resolveTtsAudio, type TtsPart } from '$lib/server/tts/prewarm';
+import { isValidSegmentId, resolveTtsAudio, type TtsPart } from '$lib/server/tts/prewarm';
 import type { RequestHandler } from './$types';
 
 export const config: Config = {
@@ -14,7 +14,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	const stationId = normalizeStationId(url.searchParams.get('station'));
 	const part: TtsPart = url.searchParams.get('part') === 'intro' ? 'intro' : 'main';
 
-	if (!isValidIsoDate(date) || !segmentId) {
+	if (!isValidIsoDate(date) || !isValidSegmentId(segmentId)) {
 		throw error(400, 'Missing or invalid date/segment parameter');
 	}
 

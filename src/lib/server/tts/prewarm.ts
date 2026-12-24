@@ -1,6 +1,7 @@
 import {
 	buildBroadcastCacheKey,
 	getOrCreateBroadcastDay,
+	isValidIsoDate,
 	normalizeStationId
 } from '$lib/server/broadcastService';
 import { getCachedAudio, getCachedJson, hasBlobToken, setCachedAudio } from '$lib/server/cache/blobCache';
@@ -20,6 +21,12 @@ export interface TtsRequest {
 	part: TtsPart;
 }
 
+const SEGMENT_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export function isValidSegmentId(value: string): boolean {
+	return SEGMENT_ID_RE.test(value);
+}
+
 /**
  * Single source of truth for TTS blob cache keys. Must stay byte-identical to the
  * key format consumed by /api/tts, otherwise live requests and cron pre-warm
@@ -31,6 +38,12 @@ export function buildTtsCacheKey(req: {
 	segmentId: string;
 	part: TtsPart;
 }): string {
+	if (!isValidIsoDate(req.date)) {
+		throw new Error('Invalid date parameter for TTS cache key');
+	}
+	if (!isValidSegmentId(req.segmentId)) {
+		throw new Error('Invalid segment parameter for TTS cache key');
+	}
 	const suffix = req.part === 'intro' ? '-intro' : '';
 	return `tts/v3/${normalizeStationId(req.stationId)}/${req.date}/${req.segmentId}${suffix}.mp3`;
 }
@@ -50,6 +63,10 @@ export async function resolveTtsAudio(req: {
 	segmentId: string;
 	part: TtsPart;
 }): Promise<ResolveTtsAudioResult> {
+	if (!isValidIsoDate(req.date) || !isValidSegmentId(req.segmentId)) {
+		return { ok: false, status: 400, error: 'Invalid date or segment parameter' };
+	}
+
 	const stationId = normalizeStationId(req.stationId);
 	const cacheKey = buildTtsCacheKey({ ...req, stationId });
 
