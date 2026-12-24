@@ -7,25 +7,46 @@
 
 	let { variant = 'lab' }: { variant?: 'lab' | 'desk' } = $props();
 
-	const stationMode = $derived(radio.signalLock.nearestStation?.programMode ?? null);
-	const isBroadcastLocked = $derived(
-		stationMode === 'broadcast' && radio.signalLock.signalStrength >= 0.4
+	const stationMode = $derived(radio.activeStationMeta.mode);
+	const isBroadcastLocked = $derived(radio.isSignalLocked && stationMode === 'broadcast');
+	const isMusic78 = $derived(radio.isSignalLocked && stationMode === 'music_78');
+	const isMorse = $derived(radio.isSignalLocked && stationMode === 'morse_code');
+	const isTimeSignal = $derived(radio.isSignalLocked && stationMode === 'time_signal');
+	const showVoiceRecoveryBanner = $derived(
+		radio.power === 'ON' && isBroadcastLocked && radio.ttsStatus === 'fallback'
 	);
-	const isMusic78 = $derived(stationMode === 'music_78' && radio.signalLock.signalStrength >= 0.4);
-	const isMorse = $derived(stationMode === 'morse_code' && radio.signalLock.signalStrength >= 0.4);
-	const isTimeSignal = $derived(
-		stationMode === 'time_signal' && radio.signalLock.signalStrength >= 0.4
-	);
+
+	let supportsBrowserSpeech = $state(true);
+	$effect(() => {
+		supportsBrowserSpeech =
+			typeof window !== 'undefined' &&
+			'speechSynthesis' in window &&
+			typeof SpeechSynthesisUtterance !== 'undefined';
+	});
 
 	const activeDuration = $derived(
 		radio.activeTrackDurationSec > 0 ? radio.activeTrackDurationSec : radio.currentSegment.durationSec
 	);
+	const activeDurationSec = $derived(Math.floor(activeDuration));
+	const activeSliderMax = $derived(Math.max(1, activeDurationSec));
+	const activeElapsedSec = $derived(
+		Math.max(0, Math.min(activeDurationSec, Math.floor(radio.segmentElapsedSec)))
+	);
+	const activeElapsedLabel = $derived(formatClockSec(activeElapsedSec));
+	const activeDurationLabel = $derived(formatClockSec(activeDuration));
 
 	const kfoxDuration = $derived(
 		radio.activeTrackDurationSec > 0
 			? radio.activeTrackDurationSec
 			: (radio.currentKfoxTrack?.durationSec ?? 180)
 	);
+	const kfoxDurationSec = $derived(Math.floor(kfoxDuration));
+	const kfoxSliderMax = $derived(Math.max(1, kfoxDurationSec));
+	const kfoxElapsedSec = $derived(
+		Math.max(0, Math.min(kfoxDurationSec, Math.floor(radio.kfoxElapsedSec)))
+	);
+	const kfoxElapsedLabel = $derived(formatClockSec(kfoxElapsedSec));
+	const kfoxDurationLabel = $derived(formatClockSec(kfoxDuration));
 </script>
 
 <div
@@ -62,7 +83,7 @@
 		<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--cr-border)] pb-3">
 			<div>
 				<span class="font-mono text-[11px] font-semibold tracking-widest text-[var(--cr-accent)] uppercase">
-					640 kHz · WCC-MARCONI · Chatham, Massachusetts
+					{radio.activeStationMeta.frequencyKHz} kHz · {radio.activeStationMeta.callsign} · {radio.activeStationMeta.location}
 				</span>
 				<h3 class="font-editorial mt-1 text-xl font-semibold leading-snug">
 					Transatlantic Marine &amp; Press Continuous-Wave Telegraphy
@@ -86,7 +107,7 @@
 		</div>
 
 		<details class="century-accordion-item mt-3 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-3.5 py-2.5 text-xs">
-			<summary class="font-mono font-semibold text-[var(--cr-text)]">
+			<summary class="century-tap font-mono font-semibold text-[var(--cr-text)]">
 				<span>Full Transmitted Wire Text ({radio.broadcastDay.id})</span>
 			</summary>
 			<p class="mt-2 break-words font-mono text-[11px] leading-relaxed text-[var(--cr-muted)]">
@@ -99,7 +120,7 @@
 		<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--cr-border)] pb-3">
 			<div>
 				<span class="font-mono text-[11px] font-semibold tracking-widest text-[var(--cr-accent)] uppercase">
-					980 kHz · NAA-TIME · Arlington, Virginia
+					{radio.activeStationMeta.frequencyKHz} kHz · {radio.activeStationMeta.callsign} · {radio.activeStationMeta.location}
 				</span>
 				<h3 class="font-editorial mt-1 text-xl font-semibold leading-snug">
 					United States Naval Observatory Standard Time Signal
@@ -141,10 +162,18 @@
 		<div class="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--cr-border)] pb-3">
 			<div class="min-w-0 flex-1">
 				<span class="font-mono text-[11px] font-semibold tracking-widest text-[var(--cr-accent)] uppercase">
-					1240 kHz · KFOX-78 · Continuous Shellac Turntable
+					{radio.activeStationMeta.frequencyKHz} kHz · {radio.activeStationMeta.callsign} · {radio.activeStationMeta.location}
 				</span>
 				<h3 class="font-editorial mt-1 text-2xl font-semibold leading-snug">
-					{radio.currentKfoxTrack ? radio.currentKfoxTrack.title : 'Loading 1920s Great 78 Archive...'}
+					{#if radio.currentKfoxTrack}
+						{radio.currentKfoxTrack.title}
+					{:else if radio.kfoxError}
+						Great 78 Archive Unavailable
+					{:else if radio.kfoxLoading}
+						Loading 1920s Great 78 Archive...
+					{:else}
+						1920s Great 78 Archive Standby
+					{/if}
 				</h3>
 				{#if radio.currentKfoxTrack}
 					<p class="mt-0.5 font-mono text-xs text-[var(--cr-muted)]">
@@ -157,7 +186,8 @@
 				<button
 					type="button"
 					onclick={() => radio.prevKfoxTrack()}
-					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)]"
+					disabled={radio.kfoxPlaylist.length === 0}
+					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)] disabled:cursor-not-allowed disabled:opacity-50"
 				>
 					<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-current">
 						<path d="M2 2h1.5v8H2V2zm2.5 4L10 2.5v7L4.5 6z" />
@@ -167,7 +197,7 @@
 				<ToggleButton
 					label="Pause"
 					pressed={radio.isPaused}
-					disabled={radio.power !== 'ON'}
+					disabled={radio.power !== 'ON' || !radio.currentKfoxTrack}
 					onclick={() => radio.togglePause()}
 					inactiveClass="border-[var(--cr-border)] bg-[var(--cr-panel)] text-[var(--cr-text)] hover:border-[var(--cr-accent)]"
 					class="px-2.5 py-1.5 text-[11px]"
@@ -181,7 +211,8 @@
 				<button
 					type="button"
 					onclick={() => radio.nextKfoxTrack()}
-					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)]"
+					disabled={radio.kfoxPlaylist.length === 0}
+					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)] disabled:cursor-not-allowed disabled:opacity-50"
 				>
 					<span>Next Disc</span>
 					<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-current">
@@ -202,12 +233,67 @@
 			</div>
 		</div>
 
+		{#if radio.kfoxError}
+			<div
+				role="alert"
+				class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[var(--cr-accent)]/60 bg-[var(--cr-panel)] px-3.5 py-3"
+			>
+				<div class="min-w-0 flex-1">
+					<p class="font-mono text-[11px] font-semibold tracking-wider text-[var(--cr-accent)] uppercase">
+						Archive Playlist Unavailable
+					</p>
+					<p class="mt-0.5 text-xs text-[var(--cr-muted)]">
+						{radio.kfoxError}
+					</p>
+				</div>
+				<button
+					type="button"
+					onclick={() => void radio.retryKfoxStream()}
+					disabled={radio.kfoxLoading}
+					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-accent)] bg-[var(--cr-accent)] px-3 py-1.5 font-mono text-[11px] font-semibold tracking-wide text-[var(--cr-accent-ink)] uppercase disabled:cursor-not-allowed disabled:opacity-50"
+				>
+					<span>{radio.kfoxLoading ? 'Retrying…' : 'Retry Archive'}</span>
+				</button>
+			</div>
+		{:else if radio.kfoxStreamError || radio.audioState === 'stream_error'}
+			<div
+				role="alert"
+				class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[var(--cr-accent)]/60 bg-[var(--cr-panel)] px-3.5 py-3"
+			>
+				<div class="min-w-0 flex-1">
+					<p class="font-mono text-[11px] font-semibold tracking-wider text-[var(--cr-accent)] uppercase">
+						78rpm Stream Interrupted
+					</p>
+					<p class="mt-0.5 text-xs text-[var(--cr-muted)]">
+						{radio.kfoxStreamError ?? 'Great 78 Archive audio stream is temporarily unavailable.'}
+					</p>
+				</div>
+				<button
+					type="button"
+					onclick={() => void radio.retryKfoxStream()}
+					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-accent)] bg-[var(--cr-accent)] px-3 py-1.5 font-mono text-[11px] font-semibold tracking-wide text-[var(--cr-accent-ink)] uppercase"
+				>
+					<span>Retry Archive</span>
+				</button>
+			</div>
+		{/if}
+
 		<div class="mt-3">
 			<div class="mb-1 flex items-center justify-between font-mono text-[11px] text-[var(--cr-muted)]">
-				<span>{radio.isPaused ? 'PAUSED' : formatAudioStatusLabel(radio.power, radio.audioState)}</span>
-				<span>{formatClockSec(radio.kfoxElapsedSec)} / {formatClockSec(kfoxDuration)}</span>
+				<span>
+					{#if radio.isPaused}
+						PAUSED
+					{:else if radio.kfoxError && !radio.currentKfoxTrack}
+						ARCHIVE UNAVAILABLE
+					{:else if radio.kfoxLoading && !radio.currentKfoxTrack}
+						LOADING ARCHIVE…
+					{:else}
+						{formatAudioStatusLabel(radio.power, radio.audioState, radio.isSignalLocked, 'music_78')}
+					{/if}
+				</span>
+				<span>{kfoxElapsedLabel} / {kfoxDurationLabel}</span>
 			</div>
-			{#if radio.audioState === 'buffering'}
+			{#if radio.audioState === 'buffering' || (radio.kfoxLoading && !radio.currentKfoxTrack)}
 				<progress
 					class="century-progress"
 					aria-label="78rpm record buffering"
@@ -217,14 +303,14 @@
 				<input
 					type="range"
 					min="0"
-					max={Math.max(1, Math.floor(kfoxDuration))}
+					max={kfoxSliderMax}
 					step="1"
-					value={Math.min(Math.floor(kfoxDuration), Math.floor(radio.kfoxElapsedSec))}
-					disabled={radio.power !== 'ON'}
+					value={kfoxElapsedSec}
+					disabled={radio.power !== 'ON' || !radio.currentKfoxTrack || radio.audioState === 'stream_error'}
 					aria-label="Seek 78rpm record position"
-					aria-valuetext={`${formatClockSec(radio.kfoxElapsedSec)} of ${formatClockSec(kfoxDuration)}`}
+					aria-valuetext={`${kfoxElapsedLabel} of ${kfoxDurationLabel}`}
 					class="century-slider century-scrubber"
-					style="--attr-min: 0; --attr-max: {Math.max(1, Math.floor(kfoxDuration))}; --control-value: {Math.min(kfoxDuration, radio.kfoxElapsedSec)};"
+					style="--attr-min: 0; --attr-max: {kfoxSliderMax}; --control-value: {kfoxElapsedSec};"
 					oninput={(e) => radio.seekTo(Number((e.currentTarget as HTMLInputElement).value))}
 				/>
 			{/if}
@@ -243,7 +329,7 @@
 					href={radio.currentKfoxTrack.archiveUrl}
 					target="_blank"
 					rel="noreferrer"
-					class="inline-flex items-center gap-1 font-mono text-[11px] font-medium underline decoration-[var(--cr-border-strong)] underline-offset-2 hover:text-[var(--cr-accent)]"
+					class="century-tap inline-flex items-center gap-1 font-mono text-[11px] font-medium underline decoration-[var(--cr-border-strong)] underline-offset-2 hover:text-[var(--cr-accent)]"
 				>
 					<span>Inspect Great 78 Item</span>
 					<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-none stroke-current" stroke-width="1.5">
@@ -275,23 +361,14 @@
 			<div class="min-w-0 flex-1">
 				<div class="flex flex-wrap items-center gap-2 font-mono text-[11px]">
 					<span class="font-semibold tracking-wider text-[var(--cr-accent)] uppercase">
-						{radio.broadcastDay.stationCallsign} · {radio.broadcastDay.targetFrequencyKHz} kHz
+						{radio.broadcastDay.stationCallsign} · {radio.broadcastDay.targetFrequencyKHz} kHz · {radio.broadcastDay.stationLocation}
 					</span>
 					<span class="rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-1.5 py-0.5 text-[10px] font-semibold uppercase">
 						{radio.currentSegment.type.replace(/_/g, ' ')}
 					</span>
-					<span class="rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-1.5 py-0.5 text-[10px] text-[var(--cr-muted)] uppercase">
-						{formatAudioStatusLabel(radio.power, radio.audioState)}
-					</span>
-					{#if radio.ttsStatus === 'fallback'}
-						<span
-							class="inline-flex items-center gap-1 rounded-sm border border-[var(--cr-accent)] bg-[var(--cr-accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--cr-accent-ink)] uppercase"
-							title="Voice narration could not be fetched; showing transcript instead"
-						>
-							<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-none stroke-current" stroke-width="1.5">
-								<path d="M6 2L11 10H1L6 2zM6 5v2.2M6 8.6v.2" stroke-linecap="round" stroke-linejoin="round" />
-							</svg>
-							<span>Voice wire down · transcript</span>
+					{#if !showVoiceRecoveryBanner}
+						<span class="rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-1.5 py-0.5 text-[10px] text-[var(--cr-muted)] uppercase">
+							{formatAudioStatusLabel(radio.power, radio.audioState, radio.isSignalLocked)}
 						</span>
 					{/if}
 				</div>
@@ -362,7 +439,7 @@
 			</div>
 		</div>
 
-		{#if !isBroadcastLocked && radio.signalLock.signalStrength < 0.4}
+		{#if !isBroadcastLocked && !radio.isSignalLocked}
 			<div class="mt-3 rounded-sm border border-[var(--cr-accent)]/40 bg-[var(--cr-panel)] px-3 py-2 font-mono text-xs text-[var(--cr-muted)]">
 				Inter-carrier static at {Math.round(radio.frequencyKHz)} kHz. Tune to 710 kHz (WCRN-AM), 830 kHz (2LO London), or 870 kHz (WGN-MIDWEST) for clear broadcast reception.
 			</div>
@@ -385,12 +462,69 @@
 			</div>
 		{/if}
 
+		{#if showVoiceRecoveryBanner}
+			<div
+				role="alert"
+				data-purpose="voice-recovery-banner"
+				class="mt-3.5 flex flex-col justify-between gap-3 rounded-r-sm border border-[var(--cr-border)] border-l-4 border-l-[var(--cr-accent)] bg-[color-mix(in_srgb,var(--cr-accent)_8%,var(--cr-panel))] px-4 py-3 sm:flex-row sm:items-center"
+			>
+				<div class="min-w-0">
+					<div class="flex items-center gap-1.5 font-mono text-[11px] font-bold tracking-wider text-[var(--cr-accent)] uppercase">
+						<svg aria-hidden="true" viewBox="0 0 24 24" class="h-3.5 w-3.5 shrink-0 fill-none stroke-current" stroke-width="2.2">
+							<path d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" stroke-linecap="round" stroke-linejoin="round" />
+						</svg>
+						<span>Studio Voice Unavailable</span>
+					</div>
+					<p class="font-editorial mt-0.5 text-[13.5px] leading-snug text-[var(--cr-text)]">
+						{#if !supportsBrowserSpeech}
+							Live narration could not connect. Retry studio audio or read the transcript below. Browser voice is unavailable in this browser.
+						{:else if radio.voiceNarration}
+							Studio narration could not connect. Reading this broadcast aloud with your browser voice.
+						{:else}
+							Live narration could not connect. Retry studio audio or switch to browser voice.
+						{/if}
+					</p>
+				</div>
+				<div class="flex shrink-0 flex-wrap items-center gap-2">
+					<button
+						type="button"
+						onclick={() => radio.retryCurrentVoice()}
+						class="century-control century-tap rounded-sm border border-[var(--cr-accent)] bg-[var(--cr-accent)] px-3 py-1.5 font-mono text-[11px] font-semibold text-[var(--cr-accent-ink)]"
+					>
+						Retry Voice
+					</button>
+					{#if supportsBrowserSpeech}
+						<button
+							type="button"
+							onclick={() => radio.toggleVoiceNarration()}
+							aria-pressed={radio.voiceNarration}
+							class="century-control century-tap rounded-sm border px-3 py-1.5 font-mono text-[11px] font-semibold {radio.voiceNarration
+								? 'border-[var(--cr-accent)] bg-[var(--cr-panel)] text-[var(--cr-text)] hover:bg-[var(--cr-dial-face)]'
+								: 'border-[var(--cr-accent)]/50 bg-[var(--cr-dial-face)] text-[var(--cr-accent)] hover:border-[var(--cr-accent)] hover:bg-[var(--cr-panel)]'}"
+						>
+							{radio.voiceNarration ? 'Stop Browser Voice' : 'Use Browser Voice'}
+						</button>
+					{:else}
+						<button
+							type="button"
+							disabled
+							aria-disabled="true"
+							title="Browser speech synthesis is not supported in this browser"
+							class="century-control rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-3 py-1.5 font-mono text-[11px] font-medium text-[var(--cr-muted)] opacity-60 cursor-not-allowed"
+						>
+							Use Browser Voice
+						</button>
+					{/if}
+				</div>
+			</div>
+		{/if}
+
 		<div class="mt-3.5">
 			<div class="mb-1 flex items-center justify-between font-mono text-[11px] text-[var(--cr-muted)]">
 				<span>
 					Segment {String(radio.currentSegment.order).padStart(2, '0')} of {radio.broadcastDay.segments.length}{radio.isPaused ? ' · PAUSED' : ''}
 				</span>
-				<span>{formatClockSec(radio.segmentElapsedSec)} / {formatClockSec(activeDuration)}</span>
+				<span>{activeElapsedLabel} / {activeDurationLabel}</span>
 			</div>
 			{#if radio.audioState === 'buffering'}
 				<progress
@@ -402,14 +536,14 @@
 				<input
 					type="range"
 					min="0"
-					max={Math.max(1, Math.floor(activeDuration))}
+					max={activeSliderMax}
 					step="1"
-					value={Math.min(Math.floor(activeDuration), Math.floor(radio.segmentElapsedSec))}
+					value={activeElapsedSec}
 					disabled={radio.power !== 'ON'}
 					aria-label="Seek broadcast segment position"
-					aria-valuetext={`${formatClockSec(radio.segmentElapsedSec)} of ${formatClockSec(activeDuration)}`}
+					aria-valuetext={`${activeElapsedLabel} of ${activeDurationLabel}`}
 					class="century-slider century-scrubber"
-					style="--attr-min: 0; --attr-max: {Math.max(1, Math.floor(activeDuration))}; --control-value: {Math.min(activeDuration, radio.segmentElapsedSec)};"
+					style="--attr-min: 0; --attr-max: {activeSliderMax}; --control-value: {activeElapsedSec};"
 					oninput={(e) => radio.seekTo(Number((e.currentTarget as HTMLInputElement).value))}
 				/>
 			{/if}
@@ -422,7 +556,7 @@
 		</div>
 
 		{#if radio.currentSegment.sources.length > 0}
-			<ul class="mt-5 flex flex-wrap gap-x-4 gap-y-1.5 border-t border-[var(--cr-border)] pt-3 font-mono text-[11px] text-[var(--cr-muted)]">
+			<ul class="mt-5 flex flex-wrap gap-x-4 gap-y-2 border-t border-[var(--cr-border)] pt-3 font-mono text-[11px] text-[var(--cr-muted)]">
 				{#each radio.currentSegment.sources as src}
 					<li>
 						{#if src.url}
@@ -430,7 +564,7 @@
 								href={src.url}
 								target="_blank"
 								rel="noreferrer"
-								class="inline-flex items-center gap-1 underline decoration-[var(--cr-border-strong)] underline-offset-2 hover:text-[var(--cr-accent)]"
+								class="century-tap inline-flex items-center gap-1 underline decoration-[var(--cr-border-strong)] underline-offset-2 hover:text-[var(--cr-accent)]"
 							>
 								<span>Source: {src.title}</span>
 								<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-none stroke-current" stroke-width="1.5">

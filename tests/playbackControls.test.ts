@@ -175,3 +175,247 @@ describe('RadioStore reliability and controls', () => {
 		expect(radio.volume).toBe(0.5);
 	});
 });
+
+describe('RadioStore voice recovery and browser speech lifecycle', () => {
+	interface FakeUtterance {
+		text: string;
+		rate: number;
+		pitch: number;
+		onend: (() => void) | null;
+		onerror: (() => void) | null;
+	}
+
+	let spokenUtterances: FakeUtterance[];
+	let speakMock: ReturnType<typeof vi.fn>;
+	let cancelMock: ReturnType<typeof vi.fn>;
+	let pauseMock: ReturnType<typeof vi.fn>;
+	let resumeMock: ReturnType<typeof vi.fn>;
+
+	function stubSpeechSynthesis() {
+		spokenUtterances = [];
+		speakMock = vi.fn((u: FakeUtterance) => {
+			spokenUtterances.push(u);
+		});
+		cancelMock = vi.fn();
+		pauseMock = vi.fn();
+		resumeMock = vi.fn();
+
+		class FakeSpeechSynthesisUtterance {
+			text: string;
+			rate = 1;
+			pitch = 1;
+			onend: (() => void) | null = null;
+			onerror: (() => void) | null = null;
+			constructor(text: string) {
+				this.text = text;
+			}
+		}
+
+		vi.stubGlobal('window', {
+			speechSynthesis: {
+				speak: speakMock,
+				cancel: cancelMock,
+				pause: pauseMock,
+				resume: resumeMock
+			}
+		});
+		vi.stubGlobal('SpeechSynthesisUtterance', FakeSpeechSynthesisUtterance);
+	}
+
+	function createTtsBroadcastDay(date = '1926-12-23') {
+		const day = createSampleBroadcastDay(date, 'wcrn');
+		day.segments = day.segments.map((seg) => ({
+			...seg,
+			audio: {
+				sourceType: 'tts_blob',
+				url: `/api/tts?date=${date}&station=wcrn&segment=${seg.id}`,
+				format: 'audio/mpeg',
+				durationSec: seg.durationSec
+			}
+		}));
+		return day;
+	}
+
+	function setupOnAirWcrn() {
+		const internal = radio as unknown as {
+			stationBroadcasts: Record<string, ReturnType<typeof createSampleBroadcastDay>>;
+			lastTriggeredKey: string | null;
+			activeSpeechKey: string | null;
+			activeUtterance: unknown;
+		};
+		internal.stationBroadcasts.wcrn = createTtsBroadcastDay();
+		radio.power = 'ON';
+		radio.voiceNarration = false;
+		radio.isPaused = false;
+		radio.ttsStatus = 'idle';
+		radio.audioState = 'idle';
+		radio.setFrequency(710, true);
+		internal.lastTriggeredKey = null;
+		internal.activeSpeechKey = null;
+		internal.activeUtterance = null;
+		radio.selectSegment(0);
+	}
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+		radio.power = 'OFF';
+		radio.voiceNarration = false;
+		radio.isPaused = false;
+		radio.ttsStatus = 'idle';
+		radio.audioState = 'idle';
+		radio.segmentElapsedSec = 0;
+		const internal = radio as unknown as {
+			lastTriggeredKey: string | null;
+			activeSpeechKey: string | null;
+			activeUtterance: unknown;
+		};
+		internal.lastTriggeredKey = null;
+		internal.activeSpeechKey = null;
+		internal.activeUtterance = null;
+	});
+
+	it('retries /api/tts from the current segment offset and transitions to buffering', async () => {
+		stubSpeechSynthesis();
+		let resolveRetry!: (played: boolean) => void;
+		const playSpy = vi
+			.spyOn(radio.audio, 'playAudioUrl')
+			.mockResolvedValueOnce(false)
+			.mockImplementationOnce(
+				() =>
+					new Promise<boolean>((resolve) => {
+						resolveRetry = resolve;
+					})
+			);
+		vi.spyOn(radio.audio, 'stopCurrentAudio').mockImplementation(() => {});
+		vi.spyOn(radio.audio, 'prefetchAudioUrl').mockResolvedValue();
+
+		setupOnAirWcrn();
+		await vi.waitFor(() => {
+			expect(radio.ttsStatus).toBe('fallback');
+			expect(radio.audioState).toBe('fallback');
+		});
+
+		radio.segmentElapsedSec = 17;
+		radio.retryCurrentVoice();
+
+		expect(radio.audioState).toBe('buffering');
+		expect(radio.ttsStatus).toBe('streaming');
+		expect(playSpy).toHaveBeenCalledTimes(2);
+		expect(playSpy.mock.calls[1][0]).toContain('/api/tts');
+		expect(playSpy.mock.calls[1][1]?.startOffsetSec).toBe(17);
+
+		resolveRetry(true);
+		await vi.waitFor(() => {
+			expect(radio.audioState).toBe('playing_voice');
+		});
+	});
+
+	it('ignores aborted /api/tts results after power-off, segment skip, or station switch', async () => {
+		stubSpeechSynthesis();
+		let resolvePending!: (played: boolean) => void;
+		vi.spyOn(radio.audio, 'playAudioUrl').mockImplementationOnce(
+			() =>
+				new Promise<boolean>((resolve) => {
+					resolvePending = resolve;
+				})
+		);
+		vi.spyOn(radio.audio, 'stopCurrentAudio').mockImplementation(() => {});
+		vi.spyOn(radio.audio, 'setPower').mockResolvedValue();
+
+		const internal = radio as unknown as {
+			stationBroadcasts: Record<string, ReturnType<typeof createSampleBroadcastDay>>;
+			triggerCurrentModeAudio: (offset?: number) => Promise<void>;
+			lastTriggeredKey: string | null;
+		};
+		internal.stationBroadcasts.wcrn = createTtsBroadcastDay();
+		radio.power = 'ON';
+		radio.voiceNarration = true;
+		radio.setFrequency(710, true);
+		internal.lastTriggeredKey = null;
+		const pending = internal.triggerCurrentModeAudio(0);
+
+		expect(radio.audioState).toBe('buffering');
+
+		// Power off while request is in flight
+		await radio.togglePower();
+		resolvePending(false);
+		await pending;
+
+		expect(radio.power).toBe('OFF');
+		expect(radio.ttsStatus).toBe('idle');
+		expect(radio.audioState).toBe('idle');
+		expect(speakMock).not.toHaveBeenCalled();
+
+		// Station switch to NAA-TIME while request is in flight
+		let resolveSecond!: (played: boolean) => void;
+		vi.spyOn(radio.audio, 'playAudioUrl').mockImplementationOnce(
+			() =>
+				new Promise<boolean>((resolve) => {
+					resolveSecond = resolve;
+				})
+		);
+		radio.power = 'ON';
+		radio.voiceNarration = true;
+		radio.setFrequency(710, true);
+		internal.lastTriggeredKey = null;
+		const pendingSwitch = internal.triggerCurrentModeAudio(0);
+
+		const naaStation = radio.stations.find((s) => s.programMode === 'time_signal')!;
+		radio.tuneToStation(naaStation);
+		resolveSecond(false);
+		await pendingSwitch;
+
+		expect(radio.ttsStatus).toBe('idle');
+		expect(radio.audioState).toBe('idle');
+		expect(speakMock).not.toHaveBeenCalled();
+	});
+
+	it('starts browser speech immediately on toggle, pauses fallback timer while speaking, and advances on onend', async () => {
+		stubSpeechSynthesis();
+		const playSpy = vi.spyOn(radio.audio, 'playAudioUrl').mockResolvedValue(false);
+		vi.spyOn(radio.audio, 'stopCurrentAudio').mockImplementation(() => {});
+		vi.spyOn(radio.audio, 'playStationChime').mockImplementation(() => {});
+
+		setupOnAirWcrn();
+		await vi.waitFor(() => {
+			expect(radio.ttsStatus).toBe('fallback');
+		});
+		expect(speakMock).not.toHaveBeenCalled();
+		const initialCalls = playSpy.mock.calls.length;
+
+		// Enable browser voice: speaks immediately without re-requesting /api/tts
+		radio.toggleVoiceNarration();
+		expect(radio.voiceNarration).toBe(true);
+		expect(playSpy).toHaveBeenCalledTimes(initialCalls);
+		expect(speakMock).toHaveBeenCalledTimes(1);
+
+		const firstIdx = radio.currentSegmentIndex;
+		const firstDuration = radio.currentSegment.durationSec;
+
+		// Estimated fallback timer must stay paused while browser speech is active
+		const internal = radio as unknown as { advanceSchedule: (dtSec: number) => void };
+		internal.advanceSchedule(firstDuration + 10);
+		expect(radio.currentSegmentIndex).toBe(firstIdx);
+		expect(radio.segmentElapsedSec).toBe(0);
+
+		// Utterance onend advances to the next segment
+		spokenUtterances[0].onend?.();
+		expect(radio.currentSegmentIndex).toBe((firstIdx + 1) % radio.broadcastDay.segments.length);
+
+		// Wait for next segment fallback to start speaking, then verify onerror unblocks timer
+		await vi.waitFor(() => {
+			expect(spokenUtterances).toHaveLength(2);
+		});
+		const secondIdx = radio.currentSegmentIndex;
+		spokenUtterances[1].onerror?.();
+		internal.advanceSchedule(5);
+		expect(radio.segmentElapsedSec).toBe(5);
+		expect(radio.currentSegmentIndex).toBe(secondIdx);
+
+		// Toggling browser voice off cancels speech
+		radio.toggleVoiceNarration();
+		expect(radio.voiceNarration).toBe(false);
+		expect(cancelMock).toHaveBeenCalled();
+	});
+});
