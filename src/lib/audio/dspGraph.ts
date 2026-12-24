@@ -100,10 +100,6 @@ export class CenturyAudioGraph {
 	private onMorseCharCallback: ((ch: string) => void) | null = null;
 	private lastNaaSecond = -1;
 
-	get initialized(): boolean {
-		return this.isInitialized;
-	}
-
 	setMorseCallback(cb: ((ch: string) => void) | null): void {
 		this.onMorseCharCallback = cb;
 	}
