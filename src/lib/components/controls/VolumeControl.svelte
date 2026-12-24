@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { radio } from '$lib/state/radioStore.svelte';
+	import ToggleButton from '../ui/ToggleButton.svelte';
 
 	let {
 		variant = 'lab',
@@ -16,21 +17,15 @@
 </script>
 
 {#snippet muteButton()}
-	<button
-		type="button"
+	<ToggleButton
+		label="Mute"
+		pressed={radio.isMuted}
 		onclick={() => radio.toggleMute()}
-		aria-pressed={radio.isMuted}
-		aria-label={radio.isMuted ? 'Unmute audio' : 'Mute audio'}
-		class="century-control century-tap rounded-sm border px-2 font-mono text-[10px] font-semibold uppercase {variant === 'desk'
-			? 'py-1'
-			: 'py-0.5'} {radio.isMuted
-			? 'border-[var(--cr-accent)] bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
-			: variant === 'desk'
-				? 'border-[var(--cr-border)] bg-[var(--cr-panel)] text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]'
-				: 'border-[var(--cr-border)] bg-[var(--cr-dial-face)] text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]'}"
-	>
-		{radio.isMuted ? 'Muted' : variant === 'desk' ? 'Vol' : 'Mute'}
-	</button>
+		inactiveClass={variant === 'desk'
+			? 'border-[var(--cr-border)] bg-[var(--cr-panel)] text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]'
+			: 'border-[var(--cr-border)] bg-[var(--cr-dial-face)] text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]'}
+		class="px-2 text-[10px] uppercase {variant === 'desk' ? 'py-1' : 'py-0.5'}"
+	/>
 {/snippet}
 
 {#snippet volumeSlider()}

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { radio } from '$lib/state/radioStore.svelte';
+	import PowerSwitch from '../ui/PowerSwitch.svelte';
 
 	let { variant = 'lab' }: { variant?: 'lab' | 'desk' } = $props();
 
@@ -47,18 +48,9 @@
 		{/each}
 	</div>
 
-	<label
-		class="flex cursor-pointer items-center font-mono text-xs font-semibold uppercase {variant === 'desk'
-			? 'gap-2'
-			: 'gap-2.5 tracking-wider'}"
-	>
-		<span>{powerLabel}</span>
-		<input
-			type="checkbox"
-			{...({ switch: '' } as Record<string, string>)}
-			class="century-switch"
-			checked={radio.power !== 'OFF'}
-			onchange={() => void radio.togglePower()}
-		/>
-	</label>
+	<PowerSwitch
+		checked={radio.power !== 'OFF'}
+		statusText={powerLabel}
+		onchange={() => void radio.togglePower()}
+	/>
 </div>

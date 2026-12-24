@@ -10,6 +10,7 @@
 	import PowerWarmupControl from './controls/PowerWarmupControl.svelte';
 	import StationPresetStrip from './controls/StationPresetStrip.svelte';
 	import VolumeControl from './controls/VolumeControl.svelte';
+	import SelectableButton from './ui/SelectableButton.svelte';
 
 	type DeskTab = 'clippings' | 'schedule';
 	let activeTab = $state<DeskTab>('clippings');
@@ -213,12 +214,13 @@
 						</div>
 						{#each radio.kfoxPlaylist as tr, idx}
 							{@const isSelected = idx === radio.kfoxIndex}
-							<button
-								type="button"
+							<SelectableButton
+								selectionMode="current"
+								selected={isSelected}
 								onclick={() => radio.selectKfoxTrack(idx)}
-								class="century-control century-tap flex w-full items-center justify-between gap-2 rounded-sm border px-3 py-2 text-left text-xs {isSelected
-									? 'border-[var(--cr-accent)] bg-[var(--cr-accent)]/12'
-									: 'border-[var(--cr-border)] bg-[var(--cr-newsprint)] hover:border-[var(--cr-accent)]'}"
+								activeClass="border-[var(--cr-accent)] bg-[var(--cr-accent)]/12 ring-1 ring-inset ring-[var(--cr-accent)]"
+								inactiveClass="border-[var(--cr-border)] bg-[var(--cr-newsprint)] hover:border-[var(--cr-accent)]"
+								class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs"
 							>
 								<div class="min-w-0 flex-1">
 									<div class="font-mono text-[10px] text-[var(--cr-muted)] uppercase">
@@ -230,7 +232,7 @@
 								<span class="shrink-0 font-mono text-[11px] text-[var(--cr-muted)]">
 									{formatClockSec(tr.durationSec)}
 								</span>
-							</button>
+							</SelectableButton>
 						{/each}
 					{:else}
 						<div class="mb-2 flex items-center justify-between font-mono text-[10px] font-semibold tracking-wider text-[var(--cr-muted)] uppercase">
@@ -239,12 +241,13 @@
 						</div>
 						{#each radio.broadcastDay.segments as seg, idx}
 							{@const isCurrent = idx === radio.currentSegmentIndex}
-							<button
-								type="button"
+							<SelectableButton
+								selectionMode="current"
+								selected={isCurrent}
 								onclick={() => radio.selectSegment(idx)}
-								class="century-control century-tap flex w-full items-start justify-between gap-2.5 rounded-sm border px-3 py-2.5 text-left text-xs {isCurrent
-									? 'border-[var(--cr-accent)] bg-[var(--cr-accent)]/12'
-									: 'border-[var(--cr-border)] bg-[var(--cr-newsprint)] hover:border-[var(--cr-accent)]'}"
+								activeClass="border-[var(--cr-accent)] bg-[var(--cr-accent)]/12 ring-1 ring-inset ring-[var(--cr-accent)]"
+								inactiveClass="border-[var(--cr-border)] bg-[var(--cr-newsprint)] hover:border-[var(--cr-accent)]"
+								class="flex w-full items-start justify-between gap-2.5 px-3 py-2.5 text-left text-xs"
 							>
 								<div class="min-w-0 flex-1">
 									<div class="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
@@ -272,7 +275,7 @@
 								<span class="shrink-0 font-mono text-[11px] text-[var(--cr-muted)]">
 									{formatClockSec(seg.durationSec)}
 								</span>
-							</button>
+							</SelectableButton>
 						{/each}
 					{/if}
 				</div>

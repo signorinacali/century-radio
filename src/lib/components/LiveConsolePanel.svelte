@@ -2,6 +2,8 @@
 	import { formatCenturyDateLong } from '$lib/data/sampleBroadcast';
 	import { radio } from '$lib/state/radioStore.svelte';
 	import { formatAudioStatusLabel, formatClockSec } from '$lib/utils/formatters';
+	import SelectableButton from './ui/SelectableButton.svelte';
+	import ToggleButton from './ui/ToggleButton.svelte';
 
 	let { variant = 'lab' }: { variant?: 'lab' | 'desk' } = $props();
 
@@ -192,25 +194,20 @@
 					</svg>
 					<span>Prev Disc</span>
 				</button>
-				<button
-					type="button"
-					onclick={() => radio.togglePause()}
+				<ToggleButton
+					label="Pause"
+					pressed={radio.isPaused}
 					disabled={radio.power !== 'ON' || !radio.currentKfoxTrack}
-					aria-pressed={radio.isPaused}
-					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+					onclick={() => radio.togglePause()}
+					inactiveClass="border-[var(--cr-border)] bg-[var(--cr-panel)] text-[var(--cr-text)] hover:border-[var(--cr-accent)]"
+					class="px-2.5 py-1.5 text-[11px]"
 				>
-					{#if radio.isPaused}
-						<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-current">
-							<path d="M3 2l7 4-7 4V2z" />
-						</svg>
-						<span>Resume</span>
-					{:else}
+					{#snippet icon()}
 						<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-current">
 							<path d="M2.5 2h2.5v8H2.5V2zm4.5 0h2.5v8H7V2z" />
 						</svg>
-						<span>Pause</span>
-					{/if}
-				</button>
+					{/snippet}
+				</ToggleButton>
 				<button
 					type="button"
 					onclick={() => radio.nextKfoxTrack()}
@@ -397,40 +394,33 @@
 				<button
 					type="button"
 					onclick={() => radio.prevSegment()}
-					aria-label="Previous broadcast segment"
-					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)]"
+					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)]"
 				>
 					<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-current">
 						<path d="M2 2h1.5v8H2V2zm2.5 4L10 2.5v7L4.5 6z" />
 					</svg>
-					<span>Prev</span>
+					<span>Previous<span class="visually-hidden"> broadcast segment</span></span>
 				</button>
-				<button
-					type="button"
-					onclick={() => radio.togglePause()}
+				<ToggleButton
+					label="Pause"
+					pressed={radio.isPaused}
 					disabled={radio.power !== 'ON'}
-					aria-pressed={radio.isPaused}
-					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+					onclick={() => radio.togglePause()}
+					inactiveClass="border-[var(--cr-border)] bg-[var(--cr-panel)] text-[var(--cr-text)] hover:border-[var(--cr-accent)]"
+					class="px-2 py-1.5 text-[11px]"
 				>
-					{#if radio.isPaused}
-						<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-current">
-							<path d="M3 2l7 4-7 4V2z" />
-						</svg>
-						<span>Resume</span>
-					{:else}
+					{#snippet icon()}
 						<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-current">
 							<path d="M2.5 2h2.5v8H2.5V2zm4.5 0h2.5v8H7V2z" />
 						</svg>
-						<span>Pause</span>
-					{/if}
-				</button>
+					{/snippet}
+				</ToggleButton>
 				<button
 					type="button"
 					onclick={() => radio.nextSegment()}
-					aria-label="Next broadcast segment"
-					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)]"
+					class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)]"
 				>
-					<span>Next</span>
+					<span>Next<span class="visually-hidden"> broadcast segment</span></span>
 					<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-current">
 						<path d="M8.5 2H10v8H8.5V2zM2 2.5L7.5 6 2 9.5v-7z" />
 					</svg>
@@ -459,15 +449,15 @@
 			<div class="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Broadcast Segments">
 				{#each radio.broadcastDay.segments as seg, idx}
 					{@const isCurrent = idx === radio.currentSegmentIndex}
-					<button
-						type="button"
+					<SelectableButton
+						selectionMode="current"
+						selected={isCurrent}
 						onclick={() => radio.selectSegment(idx)}
-						class="century-control century-tap rounded-sm border px-2 py-1 font-mono text-[11px] font-semibold {isCurrent
-							? 'border-[var(--cr-accent)] bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
-							: 'border-[var(--cr-border)] bg-[var(--cr-panel)] text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]'}"
+						inactiveClass="border-[var(--cr-border)] bg-[var(--cr-panel)] text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]"
+						class="inline-flex items-center gap-1.5 px-2 py-1 font-mono text-[11px] font-semibold"
 					>
-						{String(seg.order).padStart(2, '0')} · {seg.type.replace(/_/g, ' ')}
-					</button>
+						<span>{String(seg.order).padStart(2, '0')} · {seg.type.replace(/_/g, ' ')}</span>
+					</SelectableButton>
 				{/each}
 			</div>
 		{/if}

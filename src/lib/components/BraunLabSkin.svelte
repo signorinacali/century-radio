@@ -312,12 +312,13 @@
 			<div class="century-scroll mt-3 max-h-72 space-y-1.5 overflow-y-auto pr-1">
 				{#each radio.broadcastDay.segments as seg, idx}
 					{@const active = idx === radio.currentSegmentIndex}
-					<button
-						type="button"
+					<SelectableButton
+						selectionMode="current"
+						selected={active}
 						onclick={() => radio.selectSegment(idx)}
-						class="century-control century-tap flex w-full items-center justify-between gap-3 rounded-sm border px-3 py-2 text-left text-xs {active
-							? 'border-[var(--cr-accent)] bg-[var(--cr-accent)]/12'
-							: 'border-[var(--cr-border)] bg-[var(--cr-dial-face)] hover:border-[var(--cr-accent)]'}"
+						activeClass="border-[var(--cr-accent)] bg-[var(--cr-accent)]/12 ring-1 ring-inset ring-[var(--cr-accent)]"
+						inactiveClass="border-[var(--cr-border)] bg-[var(--cr-dial-face)] hover:border-[var(--cr-accent)]"
+						class="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs"
 					>
 						<div class="min-w-0 flex-1">
 							<div class="flex items-center gap-2 font-mono text-[10px] text-[var(--cr-muted)]">
@@ -330,7 +331,7 @@
 						<span class="shrink-0 font-mono text-[11px] text-[var(--cr-muted)]">
 							{formatClockSec(seg.durationSec)}
 						</span>
-					</button>
+					</SelectableButton>
 				{/each}
 			</div>
 		</details>
