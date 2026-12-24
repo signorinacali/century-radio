@@ -17,6 +17,7 @@
 	import PowerWarmupControl from './controls/PowerWarmupControl.svelte';
 	import StationPresetStrip from './controls/StationPresetStrip.svelte';
 	import VolumeControl from './controls/VolumeControl.svelte';
+	import SelectableButton from './ui/SelectableButton.svelte';
 
 	let lastPointerX = 0;
 	let lastPointerTime = 0;

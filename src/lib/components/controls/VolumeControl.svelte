@@ -19,6 +19,7 @@
 {#snippet muteButton()}
 	<ToggleButton
 		label="Mute"
+		ariaLabel={radio.isMuted ? 'Unmute audio' : 'Mute audio'}
 		pressed={radio.isMuted}
 		onclick={() => radio.toggleMute()}
 		inactiveClass={variant === 'desk'
