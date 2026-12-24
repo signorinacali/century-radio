@@ -105,7 +105,7 @@
 		</div>
 
 		<details class="century-accordion-item mt-3 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-3.5 py-2.5 text-xs">
-			<summary class="font-mono font-semibold text-[var(--cr-text)]">
+			<summary class="century-tap font-mono font-semibold text-[var(--cr-text)]">
 				<span>Full Transmitted Wire Text ({radio.broadcastDay.id})</span>
 			</summary>
 			<p class="mt-2 break-words font-mono text-[11px] leading-relaxed text-[var(--cr-muted)]">
@@ -332,7 +332,7 @@
 					href={radio.currentKfoxTrack.archiveUrl}
 					target="_blank"
 					rel="noreferrer"
-					class="inline-flex items-center gap-1 font-mono text-[11px] font-medium underline decoration-[var(--cr-border-strong)] underline-offset-2 hover:text-[var(--cr-accent)]"
+					class="century-tap inline-flex items-center gap-1 font-mono text-[11px] font-medium underline decoration-[var(--cr-border-strong)] underline-offset-2 hover:text-[var(--cr-accent)]"
 				>
 					<span>Inspect Great 78 Item</span>
 					<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-none stroke-current" stroke-width="1.5">
@@ -566,7 +566,7 @@
 		</div>
 
 		{#if radio.currentSegment.sources.length > 0}
-			<ul class="mt-5 flex flex-wrap gap-x-4 gap-y-1.5 border-t border-[var(--cr-border)] pt-3 font-mono text-[11px] text-[var(--cr-muted)]">
+			<ul class="mt-5 flex flex-wrap gap-x-4 gap-y-2 border-t border-[var(--cr-border)] pt-3 font-mono text-[11px] text-[var(--cr-muted)]">
 				{#each radio.currentSegment.sources as src}
 					<li>
 						{#if src.url}
@@ -574,7 +574,7 @@
 								href={src.url}
 								target="_blank"
 								rel="noreferrer"
-								class="inline-flex items-center gap-1 underline decoration-[var(--cr-border-strong)] underline-offset-2 hover:text-[var(--cr-accent)]"
+								class="century-tap inline-flex items-center gap-1 underline decoration-[var(--cr-border-strong)] underline-offset-2 hover:text-[var(--cr-accent)]"
 							>
 								<span>Source: {src.title}</span>
 								<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-none stroke-current" stroke-width="1.5">

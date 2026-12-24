@@ -99,6 +99,11 @@ summary:focus-visible {
 	outline-offset: 2px;
 }
 
+.century-tap {
+	min-height: 24px;
+	min-width: 24px;
+}
+
 @media (pointer: coarse) {
 	.century-tap {
 		min-height: 44px;
@@ -231,6 +236,12 @@ input[type="range"].century-scrubber {
 	--slider-track-size: 0.42rem;
 	--slider-thumb-size: 0.95rem;
 	block-size: 1.5rem;
+}
+
+@media (pointer: coarse) {
+	input[type="range"].century-scrubber {
+		block-size: 2.75rem;
+	}
 }
 
 input[type="range"].century-scrubber:disabled {
@@ -433,6 +444,32 @@ details.century-accordion-item:not([open])::details-content {
 
 	.century-scroll::-webkit-scrollbar-track {
 		background: var(--cr-scrollbar-track);
+	}
+}
+
+/* Container-query responsive Vernier dial (WCAG 2.2 SC 1.4.10 Reflow) */
+.vernier-dial {
+	container-type: inline-size;
+	container-name: vernier-dial;
+}
+
+.vernier-station-ticks,
+.vernier-compact-badge {
+	display: none;
+}
+
+@container vernier-dial (width < 420px) {
+	.vernier-tick-intermediate,
+	.vernier-station-labels {
+		display: none;
+	}
+
+	.vernier-station-ticks {
+		display: block;
+	}
+
+	.vernier-compact-badge {
+		display: inline-flex;
 	}
 }
 

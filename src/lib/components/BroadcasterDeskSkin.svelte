@@ -168,7 +168,7 @@
 						onclick={() => radio.toggleMute()}
 						aria-pressed={radio.isMuted}
 						aria-label={radio.isMuted ? 'Unmute audio' : 'Mute audio'}
-						class="century-control century-tap rounded-sm border px-2 py-1 font-mono text-[10px] font-semibold uppercase {radio.isMuted
+						class="century-control century-tap inline-flex items-center justify-center rounded-sm border px-2 py-1 font-mono text-[10px] font-semibold uppercase {radio.isMuted
 							? 'border-[var(--cr-accent)] bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
 							: 'border-[var(--cr-border)] bg-[var(--cr-panel)] text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]'}"
 					>
@@ -294,7 +294,7 @@
 											href={clip.url}
 											target="_blank"
 											rel="noreferrer"
-											class="mt-2 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-[var(--cr-accent)] underline underline-offset-2"
+											class="century-tap mt-2 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-[var(--cr-accent)] underline underline-offset-2"
 										>
 											<span>Read Original Primary Source</span>
 											<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-none stroke-current" stroke-width="1.5">
