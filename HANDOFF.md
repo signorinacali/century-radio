@@ -1,3 +1,33 @@
+# Update — December 2026 (PR #1–#15 Review & Squash-Merge)
+
+All 15 open PRs (`#1` through `#15`) from `google-labs-stitch` were reviewed, integrated onto `main`, conflict-resolved, fixed, and verified locally before pushing.
+
+## Key Findings & Fixes During Integration
+- **CI workflow gap:** `.github/workflows/ci.yml` only runs `echo "Configure test & build steps for century-radio"`. Green GitHub checks on PRs do not currently execute `npm test`, `npm run check`, or `npm run build`.
+- **Blob cache & TTS (`#2`, `#3`, `#4`, `#11`):**
+  - Kept `#2`'s `assertSafeBlobKey` across all `blobCache.ts` helpers (including `getCachedAudioStream`, `hasCachedBlob`, and `setCachedAudio`).
+  - Kept `#3`'s `BoundedLruCache` (entry + byte budgets) and direct Blob streaming. Dropped `#4`'s redundant `isValidCacheKey` / `setBoundedEntry` helpers and updated `tests/archiveAudioSecurity.test.ts` to test `assertSafeBlobKey` and `MEMORY_*_MAX_ENTRIES`.
+  - Kept `#11`'s `listCachedAudioKeys` prefix listing, bounded parallel prewarm pool, and stream cancellation on cache hits.
+- **Cron auth & ordering (`#1`, `#11`):**
+  - Combined `#1`'s fail-closed constant-time `CRON_SECRET` Bearer verification with `#11`'s broadcast-first deadline reordering.
+  - Split `#11`'s parallel prewarm/cron tests into `tests/ttsPrewarmParallel.test.ts`, mocked `$env/dynamic/private`, added `Authorization: Bearer` headers, and aligned mocks with `getCachedAudioStream`.
+- **Archive audio & playback state (`#5`, `#8`, `#9`, `#13`, `#14`):**
+  - Kept `#4`'s archive proxy security hardening alongside `#14`'s header-only timeout and client abort forwarding in `src/routes/api/archive-audio/+server.ts`.
+  - Combined `#8`'s `isSignalLocked`, `#9`'s inline voice recovery banner, `#13`'s 1Hz quantized clocks and chronometer gating, and `#14`'s `kfoxLoading` / `kfoxError` / `kfoxStreamError` recovery flow.
+  - Updated `formatAudioStatusLabel` in `src/lib/utils/formatters.ts` to accept `(power, audioState, isSignalLocked = true, stationMode?)` and aligned `tests/streamResilience.test.ts`.
+- **UI controls & accessibility (`#7`, `#10`, `#12`, `#15`):**
+  - Kept `#7`'s keyboard shortcut guards and persistent toggle, `#10`'s 24px targets and container-query Vernier dial reflow, `#12`'s extracted control components, and `#15`'s `PowerSwitch`, `SelectableButton`, and `ToggleButton` primitives.
+  - Upgraded `PowerWarmupControl.svelte`, `StationPresetStrip.svelte`, and `VolumeControl.svelte` to use the `#15` primitives, removed the duplicate Speech Fallback checkbox from `StationPresetStrip.svelte`, and updated its active state to use `radio.isSignalLocked`.
+  - Added missing `SelectableButton` import in `BraunLabSkin.svelte` and optional `ariaLabel` prop on `ToggleButton.svelte`.
+- **Independent PRs merged cleanly:** `#5` (unused fields/getter), `#6` (shared `mediaWikiClient.ts`), `#7` (keyboard shortcut guards).
+- **Untracked local folder left untouched:** `omarchy-plugin/`.
+
+## Follow-Ups for Next Session
+- Replace the placeholder step in `.github/workflows/ci.yml` with real `npm ci`, `npm run check`, `npm test -- --run`, and `npm run build` steps so PR checks catch integration issues automatically.
+- Ensure `CRON_SECRET` is configured in Vercel production env (since `/api/cron/daily` now fails closed with HTTP 500 when unset).
+
+---
+
 # Century Radio — Architecture & Phase 1 Handoff
 
 ## 1. Project Goal

@@ -11,6 +11,7 @@ export function formatClockSec(totalSec: number): string {
 export function formatAudioStatusLabel(
 	power: PowerState,
 	audioState: AudioPlaybackState,
+	isSignalLocked = true,
 	stationMode?: StationPreset['programMode'] | null
 ): string {
 	if (power === 'OFF') return 'STANDBY';
@@ -30,7 +31,7 @@ export function formatAudioStatusLabel(
 		case 'fallback':
 			return isMusic78 ? 'ARCHIVE UNAVAILABLE' : 'TRANSCRIPT / SPEECH';
 		default:
-			return 'CARRIER LOCKED';
+			return isSignalLocked ? 'CARRIER LOCKED' : 'INTER-CARRIER STATIC';
 	}
 }
 

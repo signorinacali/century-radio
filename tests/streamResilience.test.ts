@@ -504,15 +504,15 @@ describe('formatAudioStatusLabel', () => {
 			'stream_error'
 		];
 		for (const state of states) {
-			const label = formatAudioStatusLabel('ON', state, 'music_78');
+			const label = formatAudioStatusLabel('ON', state, true, 'music_78');
 			expect(label).not.toBe('TRANSCRIPT / SPEECH');
 		}
-		expect(formatAudioStatusLabel('ON', 'stream_error', 'music_78')).toBe('ARCHIVE UNAVAILABLE');
-		expect(formatAudioStatusLabel('ON', 'fallback', 'music_78')).toBe('ARCHIVE UNAVAILABLE');
+		expect(formatAudioStatusLabel('ON', 'stream_error', true, 'music_78')).toBe('ARCHIVE UNAVAILABLE');
+		expect(formatAudioStatusLabel('ON', 'fallback', true, 'music_78')).toBe('ARCHIVE UNAVAILABLE');
 	});
 
 	it('preserves TRANSCRIPT / SPEECH for spoken-word broadcast stations', () => {
-		expect(formatAudioStatusLabel('ON', 'fallback', 'broadcast')).toBe('TRANSCRIPT / SPEECH');
+		expect(formatAudioStatusLabel('ON', 'fallback', true, 'broadcast')).toBe('TRANSCRIPT / SPEECH');
 		expect(formatAudioStatusLabel('ON', 'fallback')).toBe('TRANSCRIPT / SPEECH');
 	});
 });

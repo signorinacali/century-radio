@@ -4,6 +4,7 @@ import {
 	computeSignalLock,
 	DEFAULT_STATIONS,
 	DialPhysicsController,
+	SIGNAL_LOCK_THRESHOLD,
 	type SignalLockResult
 } from '$lib/physics/dialPhysics';
 import type {
@@ -28,6 +29,14 @@ export interface KfoxStreamTrack extends ArchiveTrack {
 	scheduledOffsetSec: number;
 	audioUrl: string;
 	archiveUrl: string;
+}
+
+export interface ActiveStationMeta {
+	callsign: string;
+	location: string;
+	frequencyKHz: number;
+	mode: StationPreset['programMode'] | 'static';
+	locked: boolean;
 }
 
 class RadioStore {
@@ -77,7 +86,6 @@ class RadioStore {
 	// NAA-TIME Live Naval Observatory Chronometer
 	chronometerUtc = $state('');
 	chronometerEst = $state('');
-	naaCurrentSecond = $state(0);
 	naaPulseActive = $state(false);
 
 	stations: StationPreset[] = DEFAULT_STATIONS;
@@ -91,6 +99,8 @@ class RadioStore {
 	private lastFrameMs = 0;
 	private warmupTimer: number | null = null;
 	private lastTriggeredKey: string | null = null;
+	private activeSpeechKey: string | null = null;
+	private activeUtterance: SpeechSynthesisUtterance | null = null;
 	private lastClickBucket = Math.round(710 / 15);
 	private loadedDates: Record<StationId, string | null> = { wcrn: null, wgn: null, '2lo': null };
 	private loadedKfoxKey: string | null = null;
@@ -102,19 +112,34 @@ class RadioStore {
 	private broadcastFetchSeq: Record<StationId, number> = { wcrn: 0, wgn: 0, '2lo': 0 };
 	private kfoxFetchController: AbortController | null = null;
 	private kfoxFetchSeq = 0;
+	private segmentFallbackElapsedSec = 0;
+	private kfoxFallbackElapsedSec = 0;
+	private lastChronometerEpochSec = -1;
 
 	constructor() {
 		this.audio.setMorseCallback((ch) => {
 			this.morseTape = (this.morseTape + ch).slice(-140);
 		});
-		this.updateChronometer();
+		if (this.signalLock.nearestStation?.programMode === 'time_signal') {
+			this.updateChronometer();
+		}
 		if (typeof window !== 'undefined') {
 			this.chronometerTimer = window.setInterval(() => {
-				if (this.power === 'OFF') {
+				if (this.power === 'OFF' && this.signalLock.nearestStation?.programMode === 'time_signal') {
 					this.updateChronometer();
 				}
 			}, 1000);
 		}
+	}
+
+	private setSegmentElapsed(sec: number): void {
+		this.segmentFallbackElapsedSec = sec;
+		this.segmentElapsedSec = sec;
+	}
+
+	private setKfoxElapsed(sec: number): void {
+		this.kfoxFallbackElapsedSec = sec;
+		this.kfoxElapsedSec = sec;
 	}
 
 	get broadcastDay(): BroadcastDay {
@@ -145,6 +170,33 @@ class RadioStore {
 
 	get targetCenturyDate(): string {
 		return computeCenturyDate(this.dayOffset, this.yearOffset);
+	}
+
+	get isSignalLocked(): boolean {
+		return (
+			this.signalLock.nearestStation !== null &&
+			this.signalLock.signalStrength >= SIGNAL_LOCK_THRESHOLD
+		);
+	}
+
+	get activeStationMeta(): ActiveStationMeta {
+		if (this.isSignalLocked && this.signalLock.nearestStation) {
+			const station = this.signalLock.nearestStation;
+			return {
+				callsign: station.callsign,
+				location: station.location,
+				frequencyKHz: station.frequencyKHz,
+				mode: station.programMode,
+				locked: true
+			};
+		}
+		return {
+			callsign: 'INTER-CARRIER',
+			location: 'AM Band Static',
+			frequencyKHz: Math.round(this.frequencyKHz),
+			mode: 'static',
+			locked: false
+		};
 	}
 
 	private getStationIdFromLock(lock: SignalLockResult): StationId {
@@ -197,10 +249,10 @@ class RadioStore {
 						if (this.liveMode) {
 							const pos = this.computeLivePosition(day);
 							this.stationSegmentIndices[stationId] = pos.index;
-							this.segmentElapsedSec = pos.offsetSec;
+							this.setSegmentElapsed(pos.offsetSec);
 						} else {
 							this.stationSegmentIndices[stationId] = 0;
-							this.segmentElapsedSec = 0;
+							this.setSegmentElapsed(0);
 						}
 						this.lastTriggeredKey = null;
 					}
@@ -256,10 +308,10 @@ class RadioStore {
 						);
 						this.kfoxIndex = foundIdx >= 0 ? foundIdx : 0;
 						const tr = data.tracks[this.kfoxIndex];
-						this.kfoxElapsedSec = Math.max(0, cyclePos - tr.scheduledOffsetSec);
+						this.setKfoxElapsed(Math.max(0, cyclePos - tr.scheduledOffsetSec));
 					} else {
 						this.kfoxIndex = 0;
-						this.kfoxElapsedSec = 0;
+						this.setKfoxElapsed(0);
 					}
 				} else {
 					this.kfoxError = 'No 1920s Great 78 recordings were returned for this date.';
@@ -282,6 +334,7 @@ class RadioStore {
 				this.kfoxLoading = false;
 				if (
 					this.power === 'ON' &&
+					this.isSignalLocked &&
 					this.signalLock.nearestStation?.programMode === 'music_78' &&
 					this.kfoxPlaylist.length > 0 &&
 					!this.kfoxError
@@ -324,7 +377,7 @@ class RadioStore {
 			} else if (this.liveMode) {
 				const pos = this.computeLivePosition(this.broadcastDay);
 				this.stationSegmentIndices[this.activeBroadcastStation] = pos.index;
-				this.segmentElapsedSec = pos.offsetSec;
+				this.setSegmentElapsed(pos.offsetSec);
 			}
 			void this.loadKfoxStream(targetDate);
 
@@ -380,7 +433,7 @@ class RadioStore {
 
 	togglePause(): void {
 		if (this.power !== 'ON') return;
-		const mode = this.signalLock.nearestStation?.programMode;
+		const mode = this.isSignalLocked ? this.signalLock.nearestStation?.programMode : null;
 		if (mode !== 'broadcast' && mode !== 'music_78') return;
 
 		if (!this.isPaused) {
@@ -401,7 +454,7 @@ class RadioStore {
 
 	seekTo(targetSec: number): void {
 		if (this.power !== 'ON') return;
-		const mode = this.signalLock.nearestStation?.programMode;
+		const mode = this.isSignalLocked ? this.signalLock.nearestStation?.programMode : null;
 		if (mode !== 'broadcast' && mode !== 'music_78') return;
 
 		this.liveMode = false;
@@ -420,9 +473,9 @@ class RadioStore {
 
 		if (sought || this.audioState === 'fallback') {
 			if (mode === 'music_78') {
-				this.kfoxElapsedSec = clamped;
+				this.setKfoxElapsed(clamped);
 			} else {
-				this.segmentElapsedSec = clamped;
+				this.setSegmentElapsed(clamped);
 			}
 		}
 	}
@@ -496,8 +549,11 @@ class RadioStore {
 		this.kfoxError = null;
 		this.kfoxStreamError = null;
 		this.kfoxConsecutiveErrors = 0;
-		this.segmentElapsedSec = 0;
+		this.setSegmentElapsed(0);
+		this.kfoxFallbackElapsedSec = 0;
 		this.lastTriggeredKey = null;
+		this.ttsStatus = 'idle';
+		this.audioState = 'idle';
 		this.morseTape = '';
 		this.audio.stopCurrentAudio();
 		this.stopSpeech();
@@ -507,7 +563,7 @@ class RadioStore {
 
 	syncToLive(): void {
 		this.liveMode = true;
-		const mode = this.signalLock.nearestStation?.programMode;
+		const mode = this.isSignalLocked ? this.signalLock.nearestStation?.programMode : null;
 		if (mode === 'music_78' && this.kfoxPlaylist.length > 0) {
 			const total = this.kfoxPlaylist.reduce((sum, t) => sum + t.durationSec, 0);
 			if (total > 0) {
@@ -516,7 +572,7 @@ class RadioStore {
 				const idx = this.kfoxPlaylist.findIndex((t) => cyclePos < t.scheduledOffsetSec + t.durationSec);
 				this.kfoxIndex = idx >= 0 ? idx : 0;
 				const tr = this.kfoxPlaylist[this.kfoxIndex];
-				this.kfoxElapsedSec = Math.max(0, cyclePos - tr.scheduledOffsetSec);
+				this.setKfoxElapsed(Math.max(0, cyclePos - tr.scheduledOffsetSec));
 				this.kfoxConsecutiveErrors = 0;
 				this.kfoxStreamError = null;
 				this.lastTriggeredKey = null;
@@ -529,7 +585,7 @@ class RadioStore {
 
 		const pos = this.computeLivePosition(this.broadcastDay);
 		this.stationSegmentIndices[this.activeBroadcastStation] = pos.index;
-		this.segmentElapsedSec = pos.offsetSec;
+		this.setSegmentElapsed(pos.offsetSec);
 		this.lastTriggeredKey = null;
 		if (this.power === 'ON') {
 			void this.triggerCurrentModeAudio(pos.offsetSec);
@@ -540,7 +596,7 @@ class RadioStore {
 		if (index < 0 || index >= this.broadcastDay.segments.length) return;
 		this.liveMode = false;
 		this.stationSegmentIndices[this.activeBroadcastStation] = index;
-		this.segmentElapsedSec = 0;
+		this.setSegmentElapsed(0);
 		this.lastTriggeredKey = null;
 		if (this.power === 'ON') {
 			void this.triggerCurrentModeAudio(0);
@@ -562,7 +618,7 @@ class RadioStore {
 		if (index < 0 || index >= this.kfoxPlaylist.length) return;
 		this.liveMode = false;
 		this.kfoxIndex = index;
-		this.kfoxElapsedSec = 0;
+		this.setKfoxElapsed(0);
 		this.kfoxConsecutiveErrors = 0;
 		this.kfoxStreamError = null;
 		this.lastTriggeredKey = null;
@@ -575,7 +631,7 @@ class RadioStore {
 		if (this.kfoxPlaylist.length === 0) return;
 		this.liveMode = false;
 		this.kfoxIndex = (this.kfoxIndex + 1) % this.kfoxPlaylist.length;
-		this.kfoxElapsedSec = 0;
+		this.setKfoxElapsed(0);
 		this.kfoxConsecutiveErrors = 0;
 		this.kfoxStreamError = null;
 		this.lastTriggeredKey = null;
@@ -588,7 +644,7 @@ class RadioStore {
 		if (this.kfoxPlaylist.length === 0) return;
 		this.liveMode = false;
 		this.kfoxIndex = (this.kfoxIndex - 1 + this.kfoxPlaylist.length) % this.kfoxPlaylist.length;
-		this.kfoxElapsedSec = 0;
+		this.setKfoxElapsed(0);
 		this.kfoxConsecutiveErrors = 0;
 		this.kfoxStreamError = null;
 		this.lastTriggeredKey = null;
@@ -597,18 +653,38 @@ class RadioStore {
 		}
 	}
 
+	retryCurrentVoice(): void {
+		if (this.power !== 'ON') return;
+		if (this.signalLock.nearestStation?.programMode !== 'broadcast') return;
+		this.isPaused = false;
+		this.stopSpeech();
+		this.lastTriggeredKey = null;
+		void this.triggerCurrentModeAudio(this.segmentElapsedSec);
+	}
+
 	toggleVoiceNarration(): void {
 		this.voiceNarration = !this.voiceNarration;
 		if (!this.voiceNarration) {
 			this.stopSpeech();
-		} else {
-			this.lastTriggeredKey = null;
-			void this.triggerCurrentModeAudio(0);
+			return;
+		}
+		if (
+			this.power === 'ON' &&
+			this.signalLock.nearestStation?.programMode === 'broadcast' &&
+			this.ttsStatus === 'fallback'
+		) {
+			this.isPaused = false;
+			const seg = this.currentSegment;
+			const key = `${this.activeBroadcastStation}:${this.broadcastDay.id}:${seg.id}`;
+			this.lastTriggeredKey = key;
+			this.maybeSpeakFallback(seg, key);
 		}
 	}
 
 	private syncFrequency(nextFreq: number): void {
-		const prevStationId = this.signalLock.nearestStation?.id ?? null;
+		const prevLockedStationId = this.isSignalLocked
+			? (this.signalLock.nearestStation?.id ?? null)
+			: null;
 		this.frequencyKHz = nextFreq;
 		this.signalLock = computeSignalLock(nextFreq, this.stations);
 		this.audio.updateTuning(this.signalLock);
@@ -619,39 +695,45 @@ class RadioStore {
 			this.audio.playMechanicalDetentClick();
 		}
 
-		const nextStation = this.signalLock.nearestStation;
-		const nextStationId = nextStation?.id ?? null;
-
-		if (this.signalLock.signalStrength < 0.4) {
+		if (!this.isSignalLocked) {
 			this.isPaused = false;
 			this.stopSpeech();
-			if (this.audioState !== 'idle') {
+			if (this.audioState !== 'idle' || this.ttsStatus !== 'idle') {
 				this.audio.stopCurrentAudio();
 				this.audioState = 'idle';
+				this.ttsStatus = 'idle';
 				this.lastTriggeredKey = null;
 			}
 			return;
 		}
 
-		// Update active broadcast station when tuning between WCRN (710) and WGN (870)
+		const nextStation = this.signalLock.nearestStation;
+		const nextLockedStationId = nextStation?.id ?? null;
+
+		if (nextStation?.programMode === 'time_signal') {
+			this.updateChronometer();
+		}
+
+		// Update active broadcast station when tuning between WCRN (710), 2LO (830), and WGN (870)
 		if (nextStation?.programMode === 'broadcast') {
 			const mapped = this.getStationIdFromLock(this.signalLock);
 			if (mapped !== this.activeBroadcastStation) {
 				this.activeBroadcastStation = mapped;
-				this.segmentElapsedSec = 0;
+				this.setSegmentElapsed(0);
 				this.lastTriggeredKey = null;
+				this.stopSpeech();
 				const targetDate = this.targetCenturyDate;
 				if (this.loadedDates[mapped] !== targetDate) {
 					void this.loadBroadcastForDate(targetDate, mapped);
 				} else if (this.liveMode) {
 					const pos = this.computeLivePosition(this.broadcastDay);
 					this.stationSegmentIndices[mapped] = pos.index;
-					this.segmentElapsedSec = pos.offsetSec;
+					this.setSegmentElapsed(pos.offsetSec);
 				}
 			}
 		}
 
-		if (nextStationId !== prevStationId && this.power === 'ON' && this.signalLock.signalStrength >= 0.55) {
+		if (nextLockedStationId !== prevLockedStationId && this.power === 'ON') {
 			this.kfoxConsecutiveErrors = 0;
 			this.kfoxStreamError = null;
 			this.lastTriggeredKey = null;
@@ -673,7 +755,9 @@ class RadioStore {
 			}
 
 			if (this.power !== 'OFF') {
-				this.updateChronometer();
+				if (this.signalLock.nearestStation?.programMode === 'time_signal') {
+					this.updateChronometer();
+				}
 				if (this.power === 'ON') {
 					this.advanceSchedule(dtSec);
 				}
@@ -689,30 +773,53 @@ class RadioStore {
 	}
 
 	private updateChronometer(): void {
-		const now = new Date();
-		const utcSec = now.getUTCSeconds();
-		this.naaCurrentSecond = utcSec;
-		this.naaPulseActive = utcSec !== 29 && utcSec < 55 && now.getUTCMilliseconds() < 160;
-		this.chronometerUtc = now.toISOString().slice(11, 19);
-		const estDate = new Date(now.getTime() - 5 * 3600 * 1000);
-		this.chronometerEst = estDate.toISOString().slice(11, 19);
+		if (this.signalLock.nearestStation?.programMode !== 'time_signal') return;
+		const nowMs = Date.now();
+		const totalSec = Math.floor(nowMs / 1000);
+		const ms = ((nowMs % 1000) + 1000) % 1000;
+		const utcSec = ((totalSec % 60) + 60) % 60;
+		const pulseActive = utcSec !== 29 && utcSec < 55 && ms < 160;
+		if (pulseActive !== this.naaPulseActive) {
+			this.naaPulseActive = pulseActive;
+		}
+
+		if (totalSec !== this.lastChronometerEpochSec) {
+			this.lastChronometerEpochSec = totalSec;
+			const utcSecOfDay = ((totalSec % 86400) + 86400) % 86400;
+			const utcH = Math.floor(utcSecOfDay / 3600);
+			const utcM = Math.floor((utcSecOfDay % 3600) / 60);
+			const utcS = utcSecOfDay % 60;
+			const estH = (utcH + 19) % 24;
+			const mm = String(utcM).padStart(2, '0');
+			const ss = String(utcS).padStart(2, '0');
+			this.chronometerUtc = `${String(utcH).padStart(2, '0')}:${mm}:${ss}`;
+			this.chronometerEst = `${String(estH).padStart(2, '0')}:${mm}:${ss}`;
+		}
 	}
 
 	private advanceSchedule(dtSec: number): void {
 		if (this.isPaused) return;
-		const mode = this.signalLock.nearestStation?.programMode;
+		const mode = this.isSignalLocked ? this.signalLock.nearestStation?.programMode : null;
 		const progress = this.audio.getPlaybackProgress();
 
 		if (mode === 'music_78') {
 			if (progress) {
-				this.kfoxElapsedSec = progress.currentTime;
-				if (progress.duration > 0) {
+				const floored = Math.floor(progress.currentTime);
+				if (floored !== this.kfoxElapsedSec) {
+					this.kfoxElapsedSec = floored;
+				}
+				if (progress.duration > 0 && progress.duration !== this.activeTrackDurationSec) {
 					this.activeTrackDurationSec = progress.duration;
 				}
 			} else if (this.currentKfoxTrack && this.audioState === 'fallback') {
-				this.kfoxElapsedSec += dtSec;
-				if (this.kfoxElapsedSec >= this.currentKfoxTrack.durationSec) {
+				this.kfoxFallbackElapsedSec += dtSec;
+				if (this.kfoxFallbackElapsedSec >= this.currentKfoxTrack.durationSec) {
 					this.nextKfoxTrack();
+				} else {
+					const floored = Math.floor(this.kfoxFallbackElapsedSec);
+					if (floored !== this.kfoxElapsedSec) {
+						this.kfoxElapsedSec = floored;
+					}
 				}
 			}
 			return;
@@ -721,19 +828,35 @@ class RadioStore {
 		if (mode !== 'broadcast') return;
 
 		if (progress && this.audioState !== 'fallback') {
-			this.segmentElapsedSec = progress.currentTime;
-			if (progress.duration > 0) {
+			const floored = Math.floor(progress.currentTime);
+			if (floored !== this.segmentElapsedSec) {
+				this.segmentElapsedSec = floored;
+			}
+			if (progress.duration > 0 && progress.duration !== this.activeTrackDurationSec) {
 				this.activeTrackDurationSec = progress.duration;
 			}
 			return;
 		}
 
-		// Only use estimated timer advance when operating in silent/browser-speech fallback mode
+		// Only use estimated timer advance when operating in silent fallback mode
+		// Pause timer advancement while browser speech is actively speaking so utterances are not cut off early
 		if (this.audioState === 'fallback') {
+			if (
+				this.voiceNarration &&
+				this.activeSpeechKey !== null &&
+				this.activeSpeechKey === this.lastTriggeredKey
+			) {
+				return;
+			}
 			const seg = this.currentSegment;
-			this.segmentElapsedSec += dtSec;
-			if (this.segmentElapsedSec >= seg.durationSec) {
+			this.segmentFallbackElapsedSec += dtSec;
+			if (this.segmentFallbackElapsedSec >= seg.durationSec) {
 				this.advanceToNextSegment();
+			} else {
+				const floored = Math.floor(this.segmentFallbackElapsedSec);
+				if (floored !== this.segmentElapsedSec) {
+					this.segmentElapsedSec = floored;
+				}
 			}
 		}
 	}
@@ -742,7 +865,7 @@ class RadioStore {
 		const nextIdx = (this.currentSegmentIndex + 1) % this.broadcastDay.segments.length;
 		const nextSeg = this.broadcastDay.segments[nextIdx];
 		this.stationSegmentIndices[this.activeBroadcastStation] = nextIdx;
-		this.segmentElapsedSec = 0;
+		this.setSegmentElapsed(0);
 		this.activeTrackDurationSec = 0;
 		this.lastTriggeredKey = null;
 
@@ -843,12 +966,13 @@ class RadioStore {
 			onEnded: () => {
 				if (
 					this.power === 'ON' &&
+					this.isSignalLocked &&
 					this.signalLock.nearestStation?.programMode === 'music_78' &&
 					this.lastTriggeredKey === key
 				) {
 					this.kfoxConsecutiveErrors = 0;
 					this.kfoxIndex = (this.kfoxIndex + 1) % this.kfoxPlaylist.length;
-					this.kfoxElapsedSec = 0;
+					this.setKfoxElapsed(0);
 					this.lastTriggeredKey = null;
 					void this.triggerKfoxTrack(0);
 				}
@@ -858,8 +982,9 @@ class RadioStore {
 			}
 		});
 
-		if (this.lastTriggeredKey !== key) return;
-
+		if (this.power !== 'ON' || this.lastTriggeredKey !== key) {
+			return;
+		}
 		if (started) {
 			this.audioState = 'playing_78rpm';
 		} else if (!errorHandled) {
@@ -871,7 +996,7 @@ class RadioStore {
 		if (this.power !== 'ON') return;
 		this.isPaused = false;
 		const mode = this.signalLock.nearestStation?.programMode;
-		if (!mode || this.signalLock.signalStrength < 0.5) {
+		if (!mode || !this.isSignalLocked) {
 			return;
 		}
 
@@ -879,6 +1004,7 @@ class RadioStore {
 			this.audio.setMorseText(this.broadcastDay.morseDispatch);
 			this.audio.stopCurrentAudio();
 			this.stopSpeech();
+			this.ttsStatus = 'idle';
 			this.audioState = 'idle';
 			return;
 		}
@@ -886,6 +1012,7 @@ class RadioStore {
 		if (mode === 'time_signal') {
 			this.audio.stopCurrentAudio();
 			this.stopSpeech();
+			this.ttsStatus = 'idle';
 			this.audioState = 'idle';
 			return;
 		}
@@ -946,7 +1073,9 @@ class RadioStore {
 						handleArchiveFailure();
 					}
 				});
-				if (this.lastTriggeredKey !== key) return;
+				if (this.power !== 'ON' || this.lastTriggeredKey !== key) {
+					return;
+				}
 				if (streamed) {
 					this.audioState = 'playing_78rpm';
 					this.prefetchNextSegment();
@@ -961,8 +1090,10 @@ class RadioStore {
 				const playedIntro = await this.audio.playAudioUrl(seg.introAudioUrl, {
 					startOffsetSec,
 					onLoaded: (dur) => {
-						this.activeTrackDurationSec = dur;
-						this.audioState = 'playing_intro';
+						if (this.power === 'ON' && this.lastTriggeredKey === key) {
+							this.activeTrackDurationSec = dur;
+							this.audioState = 'playing_intro';
+						}
 					},
 					onEnded: () => {
 						if (this.power === 'ON' && this.lastTriggeredKey === key) {
@@ -970,6 +1101,9 @@ class RadioStore {
 						}
 					}
 				});
+				if (this.power !== 'ON' || this.lastTriggeredKey !== key) {
+					return;
+				}
 				if (playedIntro) {
 					this.audioState = 'playing_intro';
 					return;
@@ -986,8 +1120,10 @@ class RadioStore {
 			const played = await this.audio.playAudioUrl(seg.audio.url, {
 				startOffsetSec,
 				onLoaded: (dur) => {
-					this.activeTrackDurationSec = dur;
-					this.audioState = 'playing_voice';
+					if (this.power === 'ON' && this.lastTriggeredKey === key) {
+						this.activeTrackDurationSec = dur;
+						this.audioState = 'playing_voice';
+					}
 				},
 				onEnded: () => {
 					if (this.power === 'ON' && this.lastTriggeredKey === key) {
@@ -995,6 +1131,9 @@ class RadioStore {
 					}
 				}
 			});
+			if (this.power !== 'ON' || this.lastTriggeredKey !== key) {
+				return;
+			}
 			if (played) {
 				this.audioState = 'playing_voice';
 				this.prefetchNextSegment();
@@ -1002,26 +1141,63 @@ class RadioStore {
 			}
 		}
 
+		if (this.power !== 'ON' || this.lastTriggeredKey !== key) {
+			return;
+		}
+
 		this.ttsStatus = 'fallback';
 		this.audioState = 'fallback';
 		console.warn(
 			`[century-radio] TTS narration unavailable for segment ${seg.id} — degrading to transcript/static mode`
 		);
-		this.maybeSpeakFallback(seg);
+		this.maybeSpeakFallback(seg, key);
 	}
 
-	private maybeSpeakFallback(seg: BroadcastSegment): void {
-		if (!this.voiceNarration || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+	private maybeSpeakFallback(seg: BroadcastSegment, key: string): void {
+		if (
+			!this.voiceNarration ||
+			this.power !== 'ON' ||
+			this.lastTriggeredKey !== key ||
+			this.isPaused ||
+			typeof window === 'undefined' ||
+			!('speechSynthesis' in window) ||
+			typeof SpeechSynthesisUtterance === 'undefined'
+		) {
 			return;
 		}
-		window.speechSynthesis.cancel();
+		this.stopSpeech();
 		const utterance = new SpeechSynthesisUtterance(seg.scriptText);
 		utterance.rate = 0.94;
 		utterance.pitch = 0.85;
+		this.activeUtterance = utterance;
+		this.activeSpeechKey = key;
+
+		utterance.onend = () => {
+			if (this.activeUtterance !== utterance) return;
+			this.activeUtterance = null;
+			this.activeSpeechKey = null;
+			if (
+				this.power === 'ON' &&
+				this.lastTriggeredKey === key &&
+				this.voiceNarration &&
+				!this.isPaused
+			) {
+				this.advanceToNextSegment();
+			}
+		};
+
+		utterance.onerror = () => {
+			if (this.activeUtterance !== utterance) return;
+			this.activeUtterance = null;
+			this.activeSpeechKey = null;
+		};
+
 		window.speechSynthesis.speak(utterance);
 	}
 
 	private stopSpeech(): void {
+		this.activeUtterance = null;
+		this.activeSpeechKey = null;
 		if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
 			window.speechSynthesis.cancel();
 		}

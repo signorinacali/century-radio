@@ -4,11 +4,13 @@ export const AM_MIN_KHZ = 550;
 export const AM_MAX_KHZ = 1600;
 export const CARRIER_BANDWIDTH_KHZ = 35;
 export const DETENT_RANGE_KHZ = 7;
+export const SIGNAL_LOCK_THRESHOLD = 0.5;
 
 export const DEFAULT_STATIONS: StationPreset[] = [
 	{
 		id: 'wcc-marconi',
 		callsign: 'WCC-MARCONI',
+		location: 'Chatham, MA',
 		label: 'Chatham Wireless • Transatlantic Morse',
 		frequencyKHz: 640,
 		programMode: 'morse_code'
@@ -16,6 +18,7 @@ export const DEFAULT_STATIONS: StationPreset[] = [
 	{
 		id: 'wcrn-main',
 		callsign: 'WCRN-AM',
+		location: 'New York, NY',
 		label: 'Century Radio • New York',
 		frequencyKHz: 710,
 		programMode: 'broadcast'
@@ -23,6 +26,7 @@ export const DEFAULT_STATIONS: StationPreset[] = [
 	{
 		id: 'bbc-2lo',
 		callsign: '2LO',
+		location: 'London, England',
 		label: '2LO London • BBC Experimental Station',
 		frequencyKHz: 830,
 		programMode: 'broadcast'
@@ -30,6 +34,7 @@ export const DEFAULT_STATIONS: StationPreset[] = [
 	{
 		id: 'wgn-midwest',
 		callsign: 'WGN-MIDWEST',
+		location: 'Chicago, IL',
 		label: 'WGN Chicago • Midwest News & Concert',
 		frequencyKHz: 870,
 		programMode: 'broadcast'
@@ -37,6 +42,7 @@ export const DEFAULT_STATIONS: StationPreset[] = [
 	{
 		id: 'usno-time',
 		callsign: 'NAA-TIME',
+		location: 'Arlington, VA',
 		label: 'Naval Observatory Time Signal',
 		frequencyKHz: 980,
 		programMode: 'time_signal'
@@ -44,6 +50,7 @@ export const DEFAULT_STATIONS: StationPreset[] = [
 	{
 		id: 'kfox-78',
 		callsign: 'KFOX-78',
+		location: '78rpm Archive',
 		label: 'Late Night 78rpm Ballroom',
 		frequencyKHz: 1240,
 		programMode: 'music_78'

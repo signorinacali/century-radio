@@ -1,20 +1,6 @@
 import { getCachedJson, setCachedJson } from '$lib/server/cache/blobCache';
+import { ENGLISH_MONTH_NAMES, fetchCachedWikitext } from './mediaWikiClient';
 import { inferCategoryFromText, type IngestedFact, type PressCitation } from './wikimedia';
-
-const MONTH_NAMES = [
-	'January',
-	'February',
-	'March',
-	'April',
-	'May',
-	'June',
-	'July',
-	'August',
-	'September',
-	'October',
-	'November',
-	'December'
-];
 
 interface ParsedRawBullet {
 	raw: string;
@@ -271,7 +257,7 @@ export function parseMonthChronicleWikitext(
 	targetMonth: number,
 	targetDay: number
 ): IngestedFact[] {
-	const monthName = MONTH_NAMES[targetMonth - 1];
+	const monthName = ENGLISH_MONTH_NAMES[targetMonth - 1];
 	if (!monthName || !wikitext) return [];
 
 	const mm = String(targetMonth).padStart(2, '0');
@@ -320,39 +306,6 @@ export function parseMonthChronicleWikitext(
 			...(b.linkedTitles.length > 0 ? { _wikiTargets: b.linkedTitles } : {})
 		} as IngestedFact;
 	});
-}
-
-async function fetchMonthWikitext(year: number, month: number): Promise<string | null> {
-	const monthName = MONTH_NAMES[month - 1];
-	if (!monthName) return null;
-
-	const mm = String(month).padStart(2, '0');
-	const cacheKey = `wiki-month/${year}-${mm}.json`;
-	const cached = await getCachedJson<{ wikitext: string }>(cacheKey);
-	if (cached?.wikitext) return cached.wikitext;
-
-	const pageTitle = `${monthName}_${year}`;
-	const url = `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(
-		pageTitle
-	)}&prop=wikitext&format=json`;
-
-	try {
-		const res = await fetch(url, {
-			headers: {
-				'User-Agent': 'CenturyRadio/1.0 (https://century-radio.vercel.app)',
-				Accept: 'application/json'
-			},
-			signal: AbortSignal.timeout(6000)
-		});
-		if (!res.ok) return null;
-		const data = (await res.json()) as { parse?: { wikitext?: { '*'?: string } } };
-		const wikitext = data.parse?.wikitext?.['*'];
-		if (!wikitext) return null;
-		await setCachedJson(cacheKey, { wikitext });
-		return wikitext;
-	} catch {
-		return null;
-	}
 }
 
 async function fetchWikiSummary(title: string): Promise<string | null> {
@@ -405,7 +358,13 @@ export async function fetchWikiChronicle(isoDate: string): Promise<IngestedFact[
 	const wikitextMap = new Map<string, string | null>();
 	await Promise.all(
 		Array.from(monthKeys.entries()).map(async ([k, { year: y, month: m }]) => {
-			wikitextMap.set(k, await fetchMonthWikitext(y, m));
+			const monthName = ENGLISH_MONTH_NAMES[m - 1];
+			if (!monthName) {
+				wikitextMap.set(k, null);
+				return;
+			}
+			const mm = String(m).padStart(2, '0');
+			wikitextMap.set(k, await fetchCachedWikitext(`${monthName}_${y}`, `wiki-month/${y}-${mm}.json`));
 		})
 	);
 

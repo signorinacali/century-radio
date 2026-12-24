@@ -2,9 +2,15 @@
 	import { formatCenturyDateLong } from '$lib/data/sampleBroadcast';
 	import { AM_MAX_KHZ, AM_MIN_KHZ } from '$lib/physics/dialPhysics';
 	import { radio } from '$lib/state/radioStore.svelte';
-	import { formatClockSec, LANDMARK_DATES } from '$lib/utils/formatters';
+	import { formatClockSec } from '$lib/utils/formatters';
 	import LiveConsolePanel from './LiveConsolePanel.svelte';
 	import PhosphorOscilloscope from './PhosphorOscilloscope.svelte';
+	import ExternalLinkIcon from './controls/ExternalLinkIcon.svelte';
+	import HistoricalDateControl from './controls/HistoricalDateControl.svelte';
+	import PowerWarmupControl from './controls/PowerWarmupControl.svelte';
+	import StationPresetStrip from './controls/StationPresetStrip.svelte';
+	import VolumeControl from './controls/VolumeControl.svelte';
+	import SelectableButton from './ui/SelectableButton.svelte';
 
 	type DeskTab = 'clippings' | 'schedule';
 	let activeTab = $state<DeskTab>('clippings');
@@ -13,7 +19,7 @@
 		schedule: null
 	};
 
-	const stationMode = $derived(radio.signalLock.nearestStation?.programMode ?? null);
+	const stationMode = $derived(radio.activeStationMeta.mode);
 
 	function selectTab(tab: DeskTab, moveFocus = false) {
 		activeTab = tab;
@@ -61,10 +67,10 @@
 								: 'var(--cr-accent)'};"
 					></span>
 					<span class="font-mono text-xs font-semibold tracking-wider uppercase">
-						{radio.signalLock.nearestStation?.callsign ?? 'INTER-CARRIER'}
+						{radio.activeStationMeta.callsign}
 					</span>
 					<span class="font-mono text-xs text-[var(--cr-muted)]">
-						· {Math.round(radio.frequencyKHz)} kHz · {radio.broadcastDay.stationLocation}
+						· {Math.round(radio.frequencyKHz)} kHz · {radio.activeStationMeta.location}
 					</span>
 				</div>
 
@@ -72,45 +78,7 @@
 					{formatCenturyDateLong(radio.broadcastDay.id)}
 				</div>
 
-				<div class="flex flex-wrap items-center gap-1.5">
-					<button
-						type="button"
-						onclick={() => radio.shiftDay(-1)}
-						class="century-control century-tap rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)]"
-					>
-						Prev
-					</button>
-					<label for="desk-date-picker" class="visually-hidden">Broadcast Date</label>
-					<input
-						id="desk-date-picker"
-						type="date"
-						min="1926-01-01"
-						max="1927-12-31"
-						value={radio.broadcastDay.id}
-						onchange={(e) => radio.setExactDate((e.currentTarget as HTMLInputElement).value)}
-						class="century-tap rounded-sm border border-[var(--cr-border)] bg-[var(--cr-dial-face)] px-2 py-1 font-mono text-[11px] font-semibold"
-					/>
-					<button
-						type="button"
-						onclick={() => radio.shiftDay(1)}
-						class="century-control century-tap rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1.5 font-mono text-[11px] font-semibold hover:border-[var(--cr-accent)]"
-					>
-						Next
-					</button>
-
-					{#each [100, 99] as offset}
-						<button
-							type="button"
-							aria-pressed={radio.yearOffset === offset}
-							onclick={() => radio.setYearOffset(offset)}
-							class="century-control century-tap rounded-sm border px-2.5 py-1.5 font-mono text-[11px] font-semibold {radio.yearOffset === offset
-								? 'border-[var(--cr-accent)] bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
-								: 'border-[var(--cr-border)] bg-[var(--cr-dial-face)] hover:border-[var(--cr-accent)]'}"
-						>
-							{new Date().getFullYear() - offset}
-						</button>
-					{/each}
-				</div>
+				<HistoricalDateControl variant="desk" idPrefix="desk" section="navigator" />
 			</div>
 
 			<!-- Center: Compact Amber CRT Scope + Tuning Dial -->
@@ -139,99 +107,14 @@
 
 			<!-- Right: Power + Volume + Landmark Jump -->
 			<div class="flex flex-col justify-between gap-2.5 border-t border-[var(--cr-border)] pt-4 lg:col-span-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
-				<div class="flex items-center justify-between gap-3">
-					<div class="flex items-center gap-1" aria-hidden="true">
-						{#each [0.25, 0.55, 0.85] as threshold}
-							<span
-								class="h-5 w-2.5 rounded-t-full border border-[var(--cr-border)] bg-stone-900"
-								style="box-shadow: inset 0 0 6px rgba(217,155,102,{radio.power === 'OFF'
-									? 0
-									: Math.max(0.15, radio.warmupProgress - threshold * 0.2)});"
-							></span>
-						{/each}
-					</div>
-					<label class="flex cursor-pointer items-center gap-2 font-mono text-xs font-semibold uppercase">
-						<span>{radio.power === 'OFF' ? 'Off' : radio.power === 'WARMING_UP' ? 'Warm' : 'On Air'}</span>
-						<input
-							type="checkbox"
-							{...({ switch: '' } as Record<string, string>)}
-							class="century-switch"
-							checked={radio.power !== 'OFF'}
-							onchange={() => void radio.togglePower()}
-						/>
-					</label>
-				</div>
-
-				<div class="flex items-center gap-2">
-					<button
-						type="button"
-						onclick={() => radio.toggleMute()}
-						aria-pressed={radio.isMuted}
-						aria-label={radio.isMuted ? 'Unmute audio' : 'Mute audio'}
-						class="century-control century-tap rounded-sm border px-2 py-1 font-mono text-[10px] font-semibold uppercase {radio.isMuted
-							? 'border-[var(--cr-accent)] bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
-							: 'border-[var(--cr-border)] bg-[var(--cr-panel)] text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]'}"
-					>
-						{radio.isMuted ? 'Muted' : 'Vol'}
-					</button>
-					<label for="desk-volume-slider" class="visually-hidden">Master Volume</label>
-					<input
-						id="desk-volume-slider"
-						type="range"
-						min="0"
-						max="1"
-						step="0.01"
-						value={radio.isMuted ? 0 : radio.volume}
-						class="century-slider"
-						style="--attr-min: 0; --attr-max: 1; --control-value: {radio.isMuted ? 0 : radio.volume};"
-						oninput={(e) => radio.setVolume(Number((e.currentTarget as HTMLInputElement).value))}
-					/>
-					<span class="w-8 text-right font-mono text-[11px]">{radio.isMuted ? '0%' : `${Math.round(radio.volume * 100)}%`}</span>
-				</div>
-
-				<select
-					aria-label="Jump to Landmark Historical Date"
-					onchange={(e) => {
-						const v = (e.currentTarget as HTMLSelectElement).value;
-						if (v) radio.setExactDate(v);
-					}}
-					class="century-tap w-full rounded-sm border border-[var(--cr-border)] bg-[var(--cr-dial-face)] px-2.5 py-1.5 font-mono text-[11px]"
-				>
-					<option value="">Jump to Landmark Broadcast...</option>
-					{#each LANDMARK_DATES as lm}
-						<option value={lm.iso} selected={lm.iso === radio.broadcastDay.id}>{lm.label}</option>
-					{/each}
-				</select>
+				<PowerWarmupControl variant="desk" />
+				<VolumeControl variant="desk" idPrefix="desk" />
+				<HistoricalDateControl variant="desk" section="landmark" />
 			</div>
 		</div>
 
 		<!-- Station Preset Band Strip -->
-		<div class="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--cr-border)] pt-3">
-			<div class="flex flex-wrap gap-1.5" role="group" aria-label="AM Station Presets">
-				{#each radio.stations as station}
-					{@const active = radio.signalLock.nearestStation?.id === station.id}
-					<button
-						type="button"
-						onclick={() => radio.tuneToStation(station)}
-						class="century-control century-tap rounded-sm border px-2.5 py-1.5 font-mono text-[11px] font-semibold {active
-							? 'border-[var(--cr-accent)] bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
-							: 'border-[var(--cr-border)] bg-[var(--cr-panel)] hover:border-[var(--cr-accent)]'}"
-					>
-						{station.frequencyKHz} kHz · {station.callsign}
-					</button>
-				{/each}
-			</div>
-
-			<label class="flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-[var(--cr-muted)]">
-				<input
-					type="checkbox"
-					checked={radio.voiceNarration}
-					onchange={() => radio.toggleVoiceNarration()}
-					class="accent-[var(--cr-accent)]"
-				/>
-				<span>Speech Fallback</span>
-			</label>
-		</div>
+		<StationPresetStrip variant="desk" />
 	</div>
 
 	<!-- Two-Column Bauhaus Editorial Desk: Live Console + Press Wire / Schedule -->
@@ -304,12 +187,10 @@
 											href={clip.url}
 											target="_blank"
 											rel="noreferrer"
-											class="mt-2 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-[var(--cr-accent)] underline underline-offset-2"
+											class="century-tap mt-2 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-[var(--cr-accent)] underline underline-offset-2"
 										>
 											<span>Read Original Primary Source</span>
-											<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-none stroke-current" stroke-width="1.5">
-												<path d="M3.5 8.5L8.5 3.5M4.5 3.5h4v4" stroke-linecap="round" stroke-linejoin="round" />
-											</svg>
+											<ExternalLinkIcon />
 										</a>
 									{/if}
 								</div>
@@ -332,17 +213,18 @@
 							KFOX-78 Verified 1920s Turntable Rotation
 						</div>
 						{#each radio.kfoxPlaylist as tr, idx}
-							{@const isPlaying = idx === radio.kfoxIndex}
-							<button
-								type="button"
+							{@const isSelected = idx === radio.kfoxIndex}
+							<SelectableButton
+								selectionMode="current"
+								selected={isSelected}
 								onclick={() => radio.selectKfoxTrack(idx)}
-								class="century-control century-tap flex w-full items-center justify-between gap-2 rounded-sm border px-3 py-2 text-left text-xs {isPlaying
-									? 'border-[var(--cr-accent)] bg-[var(--cr-accent)]/12'
-									: 'border-[var(--cr-border)] bg-[var(--cr-newsprint)] hover:border-[var(--cr-accent)]'}"
+								activeClass="border-[var(--cr-accent)] bg-[var(--cr-accent)]/12 ring-1 ring-inset ring-[var(--cr-accent)]"
+								inactiveClass="border-[var(--cr-border)] bg-[var(--cr-newsprint)] hover:border-[var(--cr-accent)]"
+								class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs"
 							>
 								<div class="min-w-0 flex-1">
 									<div class="font-mono text-[10px] text-[var(--cr-muted)] uppercase">
-										{tr.category} · {tr.year} {isPlaying ? '· SPINNING NOW' : ''}
+										{tr.category} · {tr.year}{isSelected ? (radio.power === 'ON' ? ' · SPINNING NOW' : ' · CUED') : ''}
 									</div>
 									<div class="font-editorial truncate text-sm font-semibold">{tr.title}</div>
 									<div class="truncate text-[11px] text-[var(--cr-muted)]">{tr.creator}</div>
@@ -350,7 +232,7 @@
 								<span class="shrink-0 font-mono text-[11px] text-[var(--cr-muted)]">
 									{formatClockSec(tr.durationSec)}
 								</span>
-							</button>
+							</SelectableButton>
 						{/each}
 					{:else}
 						<div class="mb-2 flex items-center justify-between font-mono text-[10px] font-semibold tracking-wider text-[var(--cr-muted)] uppercase">
@@ -359,12 +241,13 @@
 						</div>
 						{#each radio.broadcastDay.segments as seg, idx}
 							{@const isCurrent = idx === radio.currentSegmentIndex}
-							<button
-								type="button"
+							<SelectableButton
+								selectionMode="current"
+								selected={isCurrent}
 								onclick={() => radio.selectSegment(idx)}
-								class="century-control century-tap flex w-full items-start justify-between gap-2.5 rounded-sm border px-3 py-2.5 text-left text-xs {isCurrent
-									? 'border-[var(--cr-accent)] bg-[var(--cr-accent)]/12'
-									: 'border-[var(--cr-border)] bg-[var(--cr-newsprint)] hover:border-[var(--cr-accent)]'}"
+								activeClass="border-[var(--cr-accent)] bg-[var(--cr-accent)]/12 ring-1 ring-inset ring-[var(--cr-accent)]"
+								inactiveClass="border-[var(--cr-border)] bg-[var(--cr-newsprint)] hover:border-[var(--cr-accent)]"
+								class="flex w-full items-start justify-between gap-2.5 px-3 py-2.5 text-left text-xs"
 							>
 								<div class="min-w-0 flex-1">
 									<div class="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
@@ -373,8 +256,12 @@
 										</span>
 										<span class="text-[var(--cr-muted)]">· {seg.type.replace(/_/g, ' ')}</span>
 										{#if isCurrent}
-											<span class="rounded-sm bg-[var(--cr-accent)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--cr-accent-ink)] uppercase">
-												On Air
+											<span
+												class="rounded-sm px-1.5 py-0.5 text-[9px] font-semibold uppercase {radio.power === 'ON'
+													? 'bg-[var(--cr-accent)] text-[var(--cr-accent-ink)]'
+													: 'border border-[var(--cr-border-strong)] bg-[var(--cr-panel)] text-[var(--cr-muted)]'}"
+											>
+												{radio.power === 'ON' ? 'On Air' : 'Cued'}
 											</span>
 										{/if}
 									</div>
@@ -388,7 +275,7 @@
 								<span class="shrink-0 font-mono text-[11px] text-[var(--cr-muted)]">
 									{formatClockSec(seg.durationSec)}
 								</span>
-							</button>
+							</SelectableButton>
 						{/each}
 					{/if}
 				</div>
