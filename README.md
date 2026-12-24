@@ -112,7 +112,7 @@ cp .env.example .env.local
 | `GEMINI_API_KEY` | For live scripts | Google Gemini API key for `@google/genai` |
 | `DEEPGRAM_API_KEY` | For live TTS | Deepgram API key for Aura-2 voice synthesis |
 | `BLOB_READ_WRITE_TOKEN` | Optional (Prod) | Vercel Blob token for caching generated broadcasts and MP3s |
-| `CRON_SECRET` | Optional (Prod) | Bearer secret for protecting scheduled cron endpoints |
+| `CRON_SECRET` | Required (for `/api/cron/daily`) | Bearer secret required to authenticate scheduled `/api/cron/daily` requests |
 
 ### Running Locally
 

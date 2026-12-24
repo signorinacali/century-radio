@@ -1,47 +1,6 @@
-import { getCachedJson, setCachedJson } from '$lib/server/cache/blobCache';
+import { ENGLISH_MONTH_NAMES, fetchCachedWikitext } from './mediaWikiClient';
 import { cleanWikitext } from './wikiChronicle';
 import { inferCategoryFromText, type IngestedFact } from './wikimedia';
-
-const MONTH_NAMES = [
-	'January',
-	'February',
-	'March',
-	'April',
-	'May',
-	'June',
-	'July',
-	'August',
-	'September',
-	'October',
-	'November',
-	'December'
-];
-
-async function fetchWikiPageWikitext(pageTitle: string, cacheKey: string): Promise<string | null> {
-	const cached = await getCachedJson<{ wikitext: string }>(cacheKey);
-	if (cached?.wikitext) return cached.wikitext;
-
-	const url = `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(
-		pageTitle
-	)}&prop=wikitext&format=json`;
-	try {
-		const res = await fetch(url, {
-			headers: {
-				'User-Agent': 'CenturyRadio/1.0 (https://century-radio.vercel.app)',
-				Accept: 'application/json'
-			},
-			signal: AbortSignal.timeout(6000)
-		});
-		if (!res.ok) return null;
-		const data = (await res.json()) as { parse?: { wikitext?: { '*'?: string } } };
-		const wikitext = data.parse?.wikitext?.['*'];
-		if (!wikitext) return null;
-		await setCachedJson(cacheKey, { wikitext });
-		return wikitext;
-	} catch {
-		return null;
-	}
-}
 
 export function extractMonthBulletsFromYearPage(
 	wikitext: string,
@@ -51,7 +10,7 @@ export function extractMonthBulletsFromYearPage(
 	pageLabel: string,
 	pageUrl: string
 ): IngestedFact[] {
-	const monthName = MONTH_NAMES[month - 1];
+	const monthName = ENGLISH_MONTH_NAMES[month - 1];
 	if (!monthName || !wikitext) return [];
 
 	const lines = wikitext.split(/\r?\n/);
@@ -94,8 +53,8 @@ export async function fetchWikiYearContext(isoDate: string): Promise<IngestedFac
 	if (!year || !month) return [];
 
 	const [radioText, usText] = await Promise.all([
-		fetchWikiPageWikitext(`${year}_in_radio`, `wiki-year/${year}_in_radio.json`),
-		fetchWikiPageWikitext(`${year}_in_the_United_States`, `wiki-year/${year}_in_the_United_States.json`)
+		fetchCachedWikitext(`${year}_in_radio`, `wiki-year/${year}_in_radio.json`),
+		fetchCachedWikitext(`${year}_in_the_United_States`, `wiki-year/${year}_in_the_United_States.json`)
 	]);
 
 	const radioFacts = radioText

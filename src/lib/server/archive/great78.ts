@@ -1,8 +1,10 @@
 import catalog from '$lib/data/music-catalog.json';
-import { getCachedJson, setCachedJson } from '$lib/server/cache/blobCache';
 import type { ArchiveTrack, MoodTag, TrackCategory } from '$lib/types/broadcast';
 
 const ALL_TRACKS = catalog as ArchiveTrack[];
+const CATALOG_BY_ID = new Map<string, ArchiveTrack>(
+	ALL_TRACKS.map((track) => [track.identifier, track])
+);
 
 function hashSeed(seed: string): number {
 	let hash = 2166136261;
@@ -76,15 +78,6 @@ export function getPlaylistForDate(targetYear: number, isoDate: string): Archive
 	return eligible;
 }
 
-interface ArchiveMetadataFile {
-	name?: string;
-	format?: string;
-}
-
-interface ArchiveMetadataResponse {
-	files?: ArchiveMetadataFile[];
-}
-
 function buildDownloadUrl(identifier: string, filePath: string): string {
 	const encodedPath = filePath
 		.split('/')
@@ -95,34 +88,9 @@ function buildDownloadUrl(identifier: string, filePath: string): string {
 }
 
 export async function resolveArchiveMp3Url(identifier: string): Promise<string | null> {
-	const localHit = ALL_TRACKS.find((t) => t.identifier === identifier);
-	if (localHit?.mp3File) {
-		return buildDownloadUrl(identifier, localHit.mp3File);
-	}
-
-	const cacheKey = `archive-meta/${identifier}.json`;
-	const cached = await getCachedJson<{ url: string }>(cacheKey);
-	if (cached?.url) return cached.url;
-
-	try {
-		const res = await fetch(`https://archive.org/metadata/${encodeURIComponent(identifier)}`, {
-			headers: { 'User-Agent': 'CenturyRadio/1.0', Accept: 'application/json' },
-			signal: AbortSignal.timeout(8000)
-		});
-		if (!res.ok) return null;
-
-		const data = (await res.json()) as ArchiveMetadataResponse;
-		const mp3s = (data.files ?? []).filter((f) => f.name && f.name.toLowerCase().endsWith('.mp3'));
-		const mp3File =
-			mp3s.find((f) => f.format === 'VBR MP3' && !f.name!.endsWith('_64kb.mp3')) ??
-			mp3s.find((f) => !f.name!.endsWith('_64kb.mp3')) ??
-			mp3s[0];
-		if (!mp3File?.name) return null;
-
-		const url = buildDownloadUrl(identifier, mp3File.name);
-		await setCachedJson(cacheKey, { url });
-		return url;
-	} catch {
+	const localHit = CATALOG_BY_ID.get(identifier);
+	if (!localHit?.mp3File) {
 		return null;
 	}
+	return buildDownloadUrl(localHit.identifier, localHit.mp3File);
 }

@@ -4,11 +4,17 @@
 	import BroadcasterDeskSkin from '$lib/components/BroadcasterDeskSkin.svelte';
 	import ThemeToggle from '$lib/components/ThemeToggle.svelte';
 	import { radio } from '$lib/state/radioStore.svelte';
+	import {
+		SHORTCUTS_STORAGE_KEY,
+		parseShortcutsEnabled,
+		shouldHandleGlobalShortcut
+	} from '$lib/utils/keyboardShortcuts';
 
 	type ViewSkin = 'lab' | 'desk';
 	const VIEW_STORAGE_KEY = 'century-radio-view';
 
 	let activeSkin = $state<ViewSkin>('desk');
+	let shortcutsEnabled = $state(true);
 
 	onMount(() => {
 		try {
@@ -17,6 +23,17 @@
 				activeSkin = saved;
 			}
 		} catch {}
+
+		try {
+			shortcutsEnabled = parseShortcutsEnabled(localStorage.getItem(SHORTCUTS_STORAGE_KEY));
+		} catch {}
+
+		const onStorage = (e: StorageEvent) => {
+			if (e.key !== SHORTCUTS_STORAGE_KEY) return;
+			shortcutsEnabled = parseShortcutsEnabled(e.newValue);
+		};
+		window.addEventListener('storage', onStorage);
+		return () => window.removeEventListener('storage', onStorage);
 	});
 
 	function switchView(next: ViewSkin) {
@@ -26,9 +43,15 @@
 		} catch {}
 	}
 
+	function toggleShortcuts() {
+		shortcutsEnabled = !shortcutsEnabled;
+		try {
+			localStorage.setItem(SHORTCUTS_STORAGE_KEY, String(shortcutsEnabled));
+		} catch {}
+	}
+
 	function handleGlobalKeydown(e: KeyboardEvent) {
-		const target = e.target as HTMLElement | null;
-		if (target && ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target.tagName)) {
+		if (!shouldHandleGlobalShortcut(e, shortcutsEnabled)) {
 			return;
 		}
 		if (e.key === 'p' || e.key === 'P') {
@@ -70,8 +93,8 @@
 	<!-- Accessible Live Status Announcement -->
 	<div class="visually-hidden" aria-live="polite" aria-atomic="true">
 		{#if radio.power === 'ON'}
-			{radio.signalLock.nearestStation
-				? `Tuned to ${radio.signalLock.nearestStation.callsign} at ${Math.round(radio.frequencyKHz)} kilohertz, ${radio.broadcastDay.id}`
+			{radio.isSignalLocked
+				? `Tuned to ${radio.activeStationMeta.callsign} at ${Math.round(radio.frequencyKHz)} kilohertz, ${radio.broadcastDay.id}`
 				: `Static at ${Math.round(radio.frequencyKHz)} kilohertz`}
 		{/if}
 	</div>
@@ -145,7 +168,27 @@
 	</main>
 
 	<footer class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 border-t border-[var(--cr-border)] px-4 pt-4 pb-10 font-mono text-[11px] text-[var(--cr-muted)]">
-		<span>Shortcuts: [P] Power · [Space] Pause · [M] Mute · [1–6] Stations · [V] Switch View</span>
+		<div class="flex flex-wrap items-center gap-2.5">
+			<button
+				type="button"
+				aria-pressed={shortcutsEnabled}
+				onclick={toggleShortcuts}
+				class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border px-2 py-1 font-mono text-[11px] font-semibold {shortcutsEnabled
+					? 'border-[var(--cr-border-strong)] bg-[var(--cr-chassis)] text-[var(--cr-text)] hover:border-[var(--cr-accent)]'
+					: 'border-[var(--cr-border)] bg-transparent text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]'}"
+			>
+				<span
+					aria-hidden="true"
+					class="h-1.5 w-1.5 rounded-full {shortcutsEnabled
+						? 'bg-[var(--cr-accent)]'
+						: 'bg-[var(--cr-muted)]/60'}"
+				></span>
+				Shortcuts: {shortcutsEnabled ? 'On' : 'Off'}
+			</button>
+			<span class={shortcutsEnabled ? '' : 'opacity-45 line-through'}>
+				[P] Power · [Space] Pause · [M] Mute · [1–6] Stations · [V] Switch View
+			</span>
+		</div>
 		<span>Sources: Wikipedia Daily Chronicles · Historical Press Citations · Internet Archive Great 78 Project</span>
 	</footer>
 </div>
