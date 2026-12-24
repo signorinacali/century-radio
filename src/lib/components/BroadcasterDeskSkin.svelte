@@ -221,16 +221,6 @@
 					</button>
 				{/each}
 			</div>
-
-			<label class="flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-[var(--cr-muted)]">
-				<input
-					type="checkbox"
-					checked={radio.voiceNarration}
-					onchange={() => radio.toggleVoiceNarration()}
-					class="accent-[var(--cr-accent)]"
-				/>
-				<span>Speech Fallback</span>
-			</label>
 		</div>
 	</div>
 

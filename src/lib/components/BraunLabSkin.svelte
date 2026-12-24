@@ -221,15 +221,6 @@
 		<div class="rounded-lg border border-[var(--cr-border)] bg-[var(--cr-panel)] p-4 lg:col-span-7">
 			<div class="mb-2.5 flex items-center justify-between font-mono text-[11px] font-semibold tracking-wider text-[var(--cr-muted)] uppercase">
 				<span>Carrier Presets (Keys 1–6)</span>
-				<label class="flex cursor-pointer items-center gap-1.5 font-normal normal-case">
-					<input
-						type="checkbox"
-						checked={radio.voiceNarration}
-						onchange={() => radio.toggleVoiceNarration()}
-						class="accent-[var(--cr-accent)]"
-					/>
-					<span>Speech Fallback</span>
-				</label>
 			</div>
 			<div class="flex flex-wrap gap-2">
 				{#each radio.stations as station}
