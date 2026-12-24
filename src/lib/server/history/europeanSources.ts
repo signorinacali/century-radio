@@ -1,4 +1,4 @@
-import { getCachedJson, setCachedJson } from '$lib/server/cache/blobCache';
+import { fetchCachedWikitext } from './mediaWikiClient';
 import { cleanWikitext } from './wikiChronicle';
 import { inferCategoryFromText, type IngestedFact } from './wikimedia';
 
@@ -66,32 +66,6 @@ function dayPageTitle(cfg: LangConfig, year: number, month: number, day: number)
 	return cfg.lang === 'de' ? `${day}. ${monthName}` : `${day} ${monthName}`;
 }
 
-async function fetchDayWikitext(lang: string, pageTitle: string, cacheKey: string): Promise<string | null> {
-	const cached = await getCachedJson<{ wikitext: string }>(cacheKey);
-	if (cached?.wikitext) return cached.wikitext;
-
-	const url = `https://${lang}.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(
-		pageTitle
-	)}&prop=wikitext&format=json`;
-	try {
-		const res = await fetch(url, {
-			headers: {
-				'User-Agent': 'CenturyRadio/1.0 (https://century-radio.vercel.app)',
-				Accept: 'application/json'
-			},
-			signal: AbortSignal.timeout(6000)
-		});
-		if (!res.ok) return null;
-		const data = (await res.json()) as { parse?: { wikitext?: { '*'?: string } }; error?: { code?: string } };
-		if (data.error || !data.parse?.wikitext?.['*']) return null;
-		const wikitext = data.parse.wikitext['*'];
-		await setCachedJson(cacheKey, { wikitext });
-		return wikitext;
-	} catch {
-		return null;
-	}
-}
-
 function extractSection(wikitext: string, names: string[]): string | null {
 	for (const name of names) {
 		const re = new RegExp(`^==\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*==\\s*$`, 'im');
@@ -147,10 +121,10 @@ export async function fetchEuropeanFacts(isoDate: string): Promise<IngestedFact[
 		LANG_CONFIGS.map(async (cfg) => {
 			const pageTitle = dayPageTitle(cfg, year, month, day);
 			if (!pageTitle) return [];
-			const wikitext = await fetchDayWikitext(
-				cfg.lang,
+			const wikitext = await fetchCachedWikitext(
 				pageTitle,
-				`wiki-day-eu/${cfg.lang}/${isoDate}.json`
+				`wiki-day-eu/${cfg.lang}/${isoDate}.json`,
+				cfg.lang
 			);
 			if (!wikitext) return [];
 
