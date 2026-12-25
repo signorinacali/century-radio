@@ -8,7 +8,7 @@ export const config: Config = {
 	maxDuration: 60
 };
 
-export const GET: RequestHandler = async ({ url }) => {
+export const GET: RequestHandler = async ({ url, request }) => {
 	const date = url.searchParams.get('date') ?? '';
 	const segmentId = url.searchParams.get('segment') ?? '';
 	const stationId = normalizeStationId(url.searchParams.get('station'));
@@ -18,7 +18,10 @@ export const GET: RequestHandler = async ({ url }) => {
 		throw error(400, 'Missing or invalid date/segment parameter');
 	}
 
-	const result = await resolveTtsAudio({ date, stationId, segmentId, part });
+	const result = await resolveTtsAudio(
+		{ date, stationId, segmentId, part },
+		{ signal: request?.signal }
+	);
 	if (!result.ok) {
 		throw error(result.status, result.error);
 	}
