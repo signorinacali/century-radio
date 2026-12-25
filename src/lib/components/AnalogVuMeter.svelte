@@ -1,28 +1,19 @@
 <script lang="ts">
 	import { radio } from '$lib/state/radioStore.svelte';
+	import { createVuNeedleController, VU_REST_ANGLE_DEG } from '$lib/utils/vuBallistics';
 
-	let needleAngle = $state(-42); // -42 deg (quiet) to +38 deg (peak)
+	let needleEl: SVGLineElement | null = null;
+	const needle = createVuNeedleController();
 
 	$effect(() => {
 		if (radio.power === 'OFF') {
-			needleAngle = -42;
+			needle.reset(needleEl);
 			return;
 		}
 
-		let rafId = 0;
-		let smoothed = 0;
-
-		const tick = () => {
-			const rms = radio.audio.getRmsLevel();
-			// Asymmetric VU ballistics: fast attack, slower decay
-			const coeff = rms > smoothed ? 0.35 : 0.08;
-			smoothed += (rms - smoothed) * coeff;
-			needleAngle = -42 + Math.min(1, smoothed) * 80;
-			rafId = requestAnimationFrame(tick);
-		};
-
-		rafId = requestAnimationFrame(tick);
-		return () => cancelAnimationFrame(rafId);
+		return radio.subscribeTelemetry((snapshot) => {
+			needle.update(snapshot.rms, needleEl);
+		});
 	});
 </script>
 
@@ -62,6 +53,7 @@
 		</text>
 		<!-- Ballistic Needle -->
 		<line
+			bind:this={needleEl}
 			x1="90"
 			y1="88"
 			x2="90"
@@ -69,7 +61,7 @@
 			stroke="#1f1d1a"
 			stroke-width="2"
 			stroke-linecap="round"
-			transform="rotate({needleAngle} 90 88)"
+			transform="rotate({VU_REST_ANGLE_DEG} 90 88)"
 		/>
 		<circle cx="90" cy="88" r="6" fill="#292524" />
 	</svg>
