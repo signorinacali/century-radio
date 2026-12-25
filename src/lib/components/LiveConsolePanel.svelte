@@ -164,7 +164,7 @@
 				<span class="font-mono text-[11px] font-semibold tracking-widest text-[var(--cr-accent)] uppercase">
 					{radio.activeStationMeta.frequencyKHz} kHz · {radio.activeStationMeta.callsign} · {radio.activeStationMeta.location}
 				</span>
-				<h3 class="font-editorial mt-1 text-2xl font-semibold leading-snug">
+				<h3 id="kfox-track-title" class="font-editorial mt-1 text-2xl font-semibold leading-snug">
 					{#if radio.currentKfoxTrack}
 						{radio.currentKfoxTrack.title}
 					{:else if radio.kfoxError}
@@ -329,9 +329,10 @@
 					href={radio.currentKfoxTrack.archiveUrl}
 					target="_blank"
 					rel="noreferrer"
+					aria-labelledby="kfox-archive-link-label kfox-track-title"
 					class="century-tap inline-flex items-center gap-1 font-mono text-[11px] font-medium underline decoration-[var(--cr-border-strong)] underline-offset-2 hover:text-[var(--cr-accent)]"
 				>
-					<span>Inspect Great 78 Item</span>
+					<span id="kfox-archive-link-label">Inspect Great 78 Item</span>
 					<svg aria-hidden="true" viewBox="0 0 12 12" class="h-3 w-3 fill-none stroke-current" stroke-width="1.5">
 						<path d="M3.5 8.5L8.5 3.5M4.5 3.5h4v4" stroke-linecap="round" stroke-linejoin="round" />
 					</svg>
