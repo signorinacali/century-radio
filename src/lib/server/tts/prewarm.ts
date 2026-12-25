@@ -79,6 +79,8 @@ export interface ResolveTtsAudioOptions {
 	skipCacheRead?: boolean;
 	/** Optional wall-clock deadline (epoch ms) forwarded to Deepgram synthesis. */
 	deadlineAt?: number;
+	/** Optional caller abort signal forwarded to Deepgram synthesis. */
+	signal?: AbortSignal;
 }
 
 /**
@@ -128,13 +130,25 @@ export async function resolveTtsAudio(
 	}
 
 	try {
+		if (options.signal?.aborted) {
+			return {
+				ok: false,
+				status: 503,
+				error:
+					options.signal.reason instanceof Error
+						? options.signal.reason.message
+						: 'TTS synthesis aborted'
+			};
+		}
+
 		const audioBytes =
 			req.part === 'intro'
-				? await synthesizeDeepgramSpeech(textToSpeak, VOICE_APOLLO, options.deadlineAt)
+				? await synthesizeDeepgramSpeech(textToSpeak, VOICE_APOLLO, options.deadlineAt, options.signal)
 				: await synthesizeBroadcastScript(
 						textToSpeak,
 						segment.audio.voiceModel ?? VOICE_APOLLO,
-						options.deadlineAt
+						options.deadlineAt,
+						options.signal
 					);
 
 		await setCachedAudio(cacheKey, audioBytes, 'audio/mpeg');
@@ -319,6 +333,24 @@ async function runPrewarmTasks(
 	const workerLimit = Math.max(1, Math.min(Math.floor(concurrency) || 1, tasks.length));
 	let nextIndex = 0;
 
+	let deadlineController: AbortController | undefined;
+	let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+
+	if (deadlineAt !== undefined) {
+		deadlineController = new AbortController();
+		const remainingMs = deadlineAt - Date.now();
+		if (remainingMs <= 0) {
+			deadlineController.abort(new Error('TTS synthesis deadline exceeded'));
+		} else {
+			deadlineTimer = setTimeout(() => {
+				deadlineController?.abort(new Error('TTS synthesis deadline exceeded'));
+			}, Math.min(remainingMs, 2_147_483_647));
+		}
+	}
+
+	const isDeadlineReached = () =>
+		deadlineAt !== undefined && (Date.now() >= deadlineAt || Boolean(deadlineController?.signal.aborted));
+
 	const markRemainingIncomplete = () => {
 		for (let i = nextIndex; i < tasks.length; i++) {
 			tasks[i].state.incomplete = true;
@@ -328,7 +360,7 @@ async function runPrewarmTasks(
 
 	const worker = async () => {
 		while (true) {
-			if (deadlineAt !== undefined && Date.now() >= deadlineAt) {
+			if (isDeadlineReached()) {
 				markRemainingIncomplete();
 				return;
 			}
@@ -339,7 +371,8 @@ async function runPrewarmTasks(
 			const result = await resolveTtsAudio(task.request, {
 				day: task.day,
 				skipCacheRead: true,
-				deadlineAt
+				deadlineAt,
+				signal: deadlineController?.signal
 			});
 
 			if (result.ok) {
@@ -369,14 +402,20 @@ async function runPrewarmTasks(
 					status: 'failed',
 					error: result.error
 				};
-				if (deadlineAt !== undefined && Date.now() >= deadlineAt) {
+				if (isDeadlineReached()) {
 					task.state.incomplete = true;
 				}
 			}
 		}
 	};
 
-	await Promise.all(Array.from({ length: workerLimit }, () => worker()));
+	try {
+		await Promise.all(Array.from({ length: workerLimit }, () => worker()));
+	} finally {
+		if (deadlineTimer !== undefined) {
+			clearTimeout(deadlineTimer);
+		}
+	}
 }
 
 /**

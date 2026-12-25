@@ -249,24 +249,78 @@ export function stripId3Header(buffer: Uint8Array): Uint8Array {
 	return buffer;
 }
 
+function createAbortError(reason?: unknown): Error {
+	if (reason instanceof Error) {
+		return reason;
+	}
+	const message =
+		typeof reason === 'string' && reason.length > 0 ? reason : 'The operation was aborted';
+	if (typeof DOMException !== 'undefined') {
+		return new DOMException(message, 'AbortError');
+	}
+	const err = new Error(message);
+	err.name = 'AbortError';
+	return err;
+}
+
 async function pMap<T, R>(
 	items: T[],
-	fn: (item: T, index: number) => Promise<R>,
-	concurrency = 3
+	fn: (item: T, index: number, signal: AbortSignal) => Promise<R>,
+	concurrency = 3,
+	externalSignal?: AbortSignal
 ): Promise<R[]> {
+	if (externalSignal?.aborted) {
+		throw createAbortError(externalSignal.reason);
+	}
+	if (items.length === 0) {
+		return [];
+	}
+
 	const results: R[] = new Array(items.length);
 	let nextIndex = 0;
+	let failed = false;
+	let firstError: unknown;
+
+	const poolController = new AbortController();
+	const poolSignal = poolController.signal;
+
+	const onExternalAbort = () => {
+		if (!failed) {
+			failed = true;
+			firstError = createAbortError(externalSignal?.reason);
+		}
+		poolController.abort(externalSignal?.reason);
+	};
+
+	if (externalSignal) {
+		externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+	}
 
 	const worker = async () => {
-		while (nextIndex < items.length) {
+		while (!failed && !poolSignal.aborted && nextIndex < items.length) {
 			const idx = nextIndex++;
-			results[idx] = await fn(items[idx], idx);
+			try {
+				results[idx] = await fn(items[idx], idx, poolSignal);
+			} catch (err) {
+				if (!failed) {
+					failed = true;
+					firstError = err;
+					poolController.abort();
+				}
+				throw err;
+			}
 		}
 	};
 
 	const workers = Array.from({ length: Math.min(concurrency, items.length) }, () => worker());
-	await Promise.all(workers);
-	return results;
+	try {
+		await Promise.all(workers);
+		return results;
+	} catch (err) {
+		throw failed ? firstError : err;
+	} finally {
+		externalSignal?.removeEventListener('abort', onExternalAbort);
+	}
 }
 
 class NonRetryableTtsError extends Error {}
@@ -276,22 +330,61 @@ function isAbortError(err: unknown): boolean {
 	return err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
 }
 
-function combineSignals(signals: AbortSignal[]): AbortSignal {
-	if (signals.length === 1) return signals[0];
-	if (typeof AbortSignal.any === 'function') return AbortSignal.any(signals);
+function createChunkSignal(
+	timeoutMs: number,
+	parentSignal?: AbortSignal
+): { signal: AbortSignal; cleanup: () => void } {
 	const controller = new AbortController();
-	for (const signal of signals) {
-		if (signal.aborted) {
-			controller.abort(signal.reason);
-			return controller.signal;
+	const onParentAbort = () => {
+		controller.abort(parentSignal?.reason);
+	};
+
+	if (parentSignal) {
+		if (parentSignal.aborted) {
+			controller.abort(parentSignal.reason);
+			return { signal: controller.signal, cleanup: () => {} };
 		}
-		signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
+		parentSignal.addEventListener('abort', onParentAbort, { once: true });
 	}
-	return controller.signal;
+
+	const timeoutId = setTimeout(() => {
+		const timeoutErr =
+			typeof DOMException !== 'undefined'
+				? new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+				: Object.assign(new Error('The operation was aborted due to timeout'), {
+						name: 'TimeoutError'
+					});
+		controller.abort(timeoutErr);
+	}, timeoutMs);
+
+	const cleanup = () => {
+		clearTimeout(timeoutId);
+		parentSignal?.removeEventListener('abort', onParentAbort);
+	};
+
+	return { signal: controller.signal, cleanup };
+}
+
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) {
+		return Promise.reject(createAbortError(signal.reason));
+	}
+	return new Promise<void>((resolve, reject) => {
+		const onAbort = () => {
+			clearTimeout(timerId);
+			reject(createAbortError(signal?.reason));
+		};
+		const timerId = setTimeout(() => {
+			signal?.removeEventListener('abort', onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener('abort', onAbort, { once: true });
+	});
 }
 
 interface FetchChunkOptions {
 	deadlineAt: number;
+	signal?: AbortSignal;
 }
 
 async function fetchDeepgramChunk(
@@ -301,14 +394,19 @@ async function fetchDeepgramChunk(
 	opts: FetchChunkOptions,
 	retryCount = 0
 ): Promise<Uint8Array> {
+	if (opts.signal?.aborted) {
+		throw createAbortError(opts.signal.reason);
+	}
+
 	const remainingMs = opts.deadlineAt - Date.now();
 	if (remainingMs <= 0) {
 		throw new Error('TTS synthesis deadline exceeded before chunk request');
 	}
 	// Per-request timeout never exceeds the remaining total synthesis budget.
 	const timeoutMs = Math.min(PER_CHUNK_TIMEOUT_MS, Math.max(1000, remainingMs));
-	const signal = combineSignals([AbortSignal.timeout(timeoutMs)]);
+	const { signal, cleanup } = createChunkSignal(timeoutMs, opts.signal);
 
+	let shouldRetry = false;
 	try {
 		const res = await fetch(
 			`https://api.deepgram.com/v1/speak?model=${encodeURIComponent(model)}&encoding=mp3`,
@@ -327,30 +425,43 @@ async function fetchDeepgramChunk(
 			const errText = await res.text().catch(() => '');
 			// Only transient server-side statuses are worth retrying.
 			if ((res.status === 429 || res.status >= 500) && retryCount < 2) {
-				await new Promise((r) => setTimeout(r, 600 * (retryCount + 1)));
-				return fetchDeepgramChunk(chunk, model, apiKey, opts, retryCount + 1);
+				shouldRetry = true;
+			} else {
+				const msg = `Deepgram TTS failed (${res.status}): ${errText.slice(0, 200)}`;
+				if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+					throw new NonRetryableTtsError(msg);
+				}
+				throw new Error(msg);
 			}
-			const msg = `Deepgram TTS failed (${res.status}): ${errText.slice(0, 200)}`;
-			if (res.status >= 400 && res.status < 500 && res.status !== 429) {
-				throw new NonRetryableTtsError(msg);
-			}
-			throw new Error(msg);
+		} else {
+			return new Uint8Array(await res.arrayBuffer());
 		}
-
-		return new Uint8Array(await res.arrayBuffer());
 	} catch (err) {
-		if (err instanceof NonRetryableTtsError || isAbortError(err)) {
+		if (err instanceof NonRetryableTtsError || isAbortError(err) || opts.signal?.aborted) {
 			throw err;
 		}
 		if (Date.now() >= opts.deadlineAt) {
 			throw new Error('TTS synthesis deadline exceeded');
 		}
 		if (retryCount < 2) {
-			await new Promise((r) => setTimeout(r, 600 * (retryCount + 1)));
-			return fetchDeepgramChunk(chunk, model, apiKey, opts, retryCount + 1);
+			shouldRetry = true;
+		} else {
+			throw err;
 		}
-		throw err;
+	} finally {
+		cleanup();
 	}
+
+	if (shouldRetry) {
+		const backoffMs = 600 * (retryCount + 1);
+		if (Date.now() + backoffMs >= opts.deadlineAt) {
+			throw new Error('TTS synthesis deadline exceeded');
+		}
+		await abortableDelay(backoffMs, opts.signal);
+		return fetchDeepgramChunk(chunk, model, apiKey, opts, retryCount + 1);
+	}
+
+	throw new Error('Unexpected TTS chunk state');
 }
 
 function concatMp3Buffers(buffers: Uint8Array[]): Uint8Array {
@@ -369,7 +480,8 @@ function concatMp3Buffers(buffers: Uint8Array[]): Uint8Array {
 export async function synthesizeDeepgramSpeech(
 	text: string,
 	model = VOICE_APOLLO,
-	deadlineAt = Date.now() + DEFAULT_SYNTHESIS_DEADLINE_MS
+	deadlineAt = Date.now() + DEFAULT_SYNTHESIS_DEADLINE_MS,
+	signal?: AbortSignal
 ): Promise<Uint8Array> {
 	const apiKey = env.DEEPGRAM_API_KEY?.trim() || process.env.DEEPGRAM_API_KEY?.trim();
 	if (!apiKey) {
@@ -383,8 +495,10 @@ export async function synthesizeDeepgramSpeech(
 
 	const buffers = await pMap(
 		chunks,
-		(chunk) => fetchDeepgramChunk(chunk, model, apiKey, { deadlineAt }),
-		5
+		(chunk, _index, chunkSignal) =>
+			fetchDeepgramChunk(chunk, model, apiKey, { deadlineAt, signal: chunkSignal }),
+		5,
+		signal
 	);
 	return concatMp3Buffers(buffers);
 }
@@ -392,7 +506,8 @@ export async function synthesizeDeepgramSpeech(
 export async function synthesizeBroadcastScript(
 	scriptText: string,
 	defaultVoice = VOICE_APOLLO,
-	deadlineAt = Date.now() + DEFAULT_SYNTHESIS_DEADLINE_MS
+	deadlineAt = Date.now() + DEFAULT_SYNTHESIS_DEADLINE_MS,
+	signal?: AbortSignal
 ): Promise<Uint8Array> {
 	const apiKey = env.DEEPGRAM_API_KEY?.trim() || process.env.DEEPGRAM_API_KEY?.trim();
 	if (!apiKey) {
@@ -413,8 +528,10 @@ export async function synthesizeBroadcastScript(
 
 	const buffers = await pMap(
 		items,
-		(item) => fetchDeepgramChunk(item.text, item.voiceModel, apiKey, { deadlineAt }),
-		5
+		(item, _index, chunkSignal) =>
+			fetchDeepgramChunk(item.text, item.voiceModel, apiKey, { deadlineAt, signal: chunkSignal }),
+		5,
+		signal
 	);
 	return concatMp3Buffers(buffers);
 }
