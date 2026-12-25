@@ -81,11 +81,12 @@ describe('RadioStore unified station metadata and signal-lock threshold', () => 
 		});
 	});
 
-	it('transitions lock, metadata, and audio playback cleanly at the 0.49 / 0.50 boundary', () => {
-		const stopSpy = vi.spyOn(radio.audio, 'stopCurrentAudio').mockImplementation(() => {});
-		const playSpy = vi.spyOn(radio.audio, 'playAudioUrl').mockResolvedValue(true);
-		const detentSpy = vi.spyOn(radio.audio, 'playMechanicalDetentClick').mockImplementation(() => {});
-		const tuningSpy = vi.spyOn(radio.audio, 'updateTuning').mockImplementation(() => {});
+	it('transitions lock, metadata, and audio playback cleanly at the 0.49 / 0.50 boundary', async () => {
+		const audio = await radio.ensureAudioGraph();
+		const stopSpy = vi.spyOn(audio, 'stopCurrentAudio').mockImplementation(() => {});
+		const playSpy = vi.spyOn(audio, 'playAudioUrl').mockResolvedValue(true);
+		const detentSpy = vi.spyOn(audio, 'playMechanicalDetentClick').mockImplementation(() => {});
+		const tuningSpy = vi.spyOn(audio, 'updateTuning').mockImplementation(() => {});
 
 		radio.power = 'ON';
 		radio.audioState = 'playing_voice';

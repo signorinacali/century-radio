@@ -1,5 +1,5 @@
-import { CenturyAudioGraph, type StreamErrorReason } from '$lib/audio/dspGraph';
-import { computeCenturyDate, createSampleBroadcastDay } from '$lib/data/sampleBroadcast';
+import type { CenturyAudioGraph, StreamErrorReason } from '$lib/audio/dspGraph';
+import { computeCenturyDate } from '$lib/utils/centuryDate';
 import {
 	computeSignalLock,
 	DEFAULT_STATIONS,
@@ -39,6 +39,62 @@ export interface ActiveStationMeta {
 	locked: boolean;
 }
 
+function createStandbyBroadcastDay(targetDate: string, stationId: StationId): BroadcastDay {
+	const isWgn = stationId === 'wgn';
+	const is2lo = stationId === '2lo';
+	const callsign = isWgn ? 'WGN-MIDWEST' : is2lo ? '2LO' : 'WCRN-AM';
+	const location = isWgn ? 'Chicago, IL' : is2lo ? 'London, England' : 'New York, NY';
+	const freq = isWgn ? 870 : is2lo ? 830 : 710;
+	const wavelength = isWgn ? 344.6 : is2lo ? 361.4 : 422.3;
+
+	return {
+		schemaVersion: 3,
+		id: targetDate,
+		stationId,
+		stationCallsign: callsign,
+		stationLocation: location,
+		targetFrequencyKHz: freq,
+		wavelengthMeters: wavelength,
+		totalDurationSec: 45,
+		morseDispatch: `CQ CQ DE WCC CHATHAM MASS WIRE RELAY ${targetDate} = TO ${callsign} = AR K`,
+		clippings: [
+			{
+				id: 'standby-clip-1',
+				masthead: 'Century Radio Wire Desk',
+				headline: `Standing by for ${targetDate} Historical Dispatches`,
+				date: targetDate,
+				summary: `Power on the receiver or select a date to retrieve archived press clippings and broadcasts for ${callsign}.`,
+				category: 'culture',
+				url: 'https://en.wikipedia.org/wiki/Portal:Current_events',
+				provider: 'wikipedia'
+			}
+		],
+		generatedAt: `${targetDate}T20:00:00Z`,
+		segments: [
+			{
+				id: 'seg-standby',
+				order: 1,
+				type: 'STATION_ID',
+				title: `${callsign} Standby Carrier`,
+				showName: 'Station Standby',
+				speakerRole: `${callsign} Studio Desk`,
+				scheduledOffsetSec: 0,
+				durationSec: 45,
+				moodTags: ['fireside'],
+				topicTags: ['culture'],
+				scriptText: `Standing by for ${callsign} broadcast dispatches for ${targetDate}.`,
+				audio: {
+					sourceType: 'synthesized',
+					url: 'synth://station-id',
+					format: 'audio/webaudio',
+					durationSec: 45
+				},
+				sources: []
+			}
+		]
+	};
+}
+
 class RadioStore {
 	power = $state<PowerState>('OFF');
 	warmupProgress = $state(0);
@@ -56,9 +112,9 @@ class RadioStore {
 
 	activeBroadcastStation = $state<StationId>('wcrn');
 	private stationBroadcasts: Record<StationId, BroadcastDay> = $state({
-		wcrn: createSampleBroadcastDay(computeCenturyDate(0, 100), 'wcrn'),
-		wgn: createSampleBroadcastDay(computeCenturyDate(0, 100), 'wgn'),
-		'2lo': createSampleBroadcastDay(computeCenturyDate(0, 100), '2lo')
+		wcrn: createStandbyBroadcastDay(computeCenturyDate(0, 100), 'wcrn'),
+		wgn: createStandbyBroadcastDay(computeCenturyDate(0, 100), 'wgn'),
+		'2lo': createStandbyBroadcastDay(computeCenturyDate(0, 100), '2lo')
 	});
 	private stationSegmentIndices: Record<StationId, number> = $state({
 		wcrn: 0,
@@ -91,9 +147,11 @@ class RadioStore {
 	stations: StationPreset[] = DEFAULT_STATIONS;
 	signalLock = $state<SignalLockResult>(computeSignalLock(710, DEFAULT_STATIONS));
 
-	readonly audio = new CenturyAudioGraph();
+	audio: CenturyAudioGraph | null = null;
 	readonly dial = new DialPhysicsController(710, DEFAULT_STATIONS);
 
+	private audioLoadPromise: Promise<CenturyAudioGraph> | null = null;
+	private pendingMorseText: string | null = null;
 	private rafId: number | null = null;
 	private chronometerTimer: number | null = null;
 	private lastFrameMs = 0;
@@ -117,9 +175,6 @@ class RadioStore {
 	private lastChronometerEpochSec = -1;
 
 	constructor() {
-		this.audio.setMorseCallback((ch) => {
-			this.morseTape = (this.morseTape + ch).slice(-140);
-		});
 		if (this.signalLock.nearestStation?.programMode === 'time_signal') {
 			this.updateChronometer();
 		}
@@ -130,6 +185,29 @@ class RadioStore {
 				}
 			}, 1000);
 		}
+	}
+
+	async ensureAudioGraph(): Promise<CenturyAudioGraph> {
+		if (this.audio) return this.audio;
+		if (!this.audioLoadPromise) {
+			this.audioLoadPromise = import('$lib/audio/dspGraph')
+				.then(({ CenturyAudioGraph }) => {
+					const graph = new CenturyAudioGraph();
+					graph.setMorseCallback((ch) => {
+						this.morseTape = (this.morseTape + ch).slice(-140);
+					});
+					if (this.pendingMorseText) {
+						graph.setMorseText(this.pendingMorseText);
+					}
+					this.audio = graph;
+					return graph;
+				})
+				.catch((err) => {
+					this.audioLoadPromise = null;
+					throw err;
+				});
+		}
+		return this.audioLoadPromise;
 	}
 
 	private setSegmentElapsed(sec: number): void {
@@ -232,6 +310,8 @@ class RadioStore {
 		const seq = ++this.broadcastFetchSeq[stationId];
 
 		this.isLoadingBroadcast = true;
+		let loadedLiveBroadcast = false;
+		let wasAborted = false;
 		try {
 			const res = await fetch(
 				`/api/broadcast?date=${encodeURIComponent(targetDate)}&station=${encodeURIComponent(stationId)}`,
@@ -241,11 +321,13 @@ class RadioStore {
 				const day = (await res.json()) as BroadcastDay;
 				if (seq !== this.broadcastFetchSeq[stationId]) return;
 				if (day?.segments?.length > 0) {
+					loadedLiveBroadcast = true;
 					this.stationBroadcasts[stationId] = day;
 					this.loadedDates[stationId] = targetDate;
 
 					if (stationId === this.activeBroadcastStation) {
-						this.audio.setMorseText(day.morseDispatch);
+						this.pendingMorseText = day.morseDispatch;
+						this.audio?.setMorseText(day.morseDispatch);
 						if (this.liveMode) {
 							const pos = this.computeLivePosition(day);
 							this.stationSegmentIndices[stationId] = pos.index;
@@ -258,9 +340,39 @@ class RadioStore {
 					}
 				}
 			}
-		} catch {
-			// Keep fallback broadcastDay if offline or aborted
+		} catch (err) {
+			wasAborted =
+				controller.signal.aborted ||
+				(err instanceof DOMException && err.name === 'AbortError') ||
+				(err instanceof Error && err.name === 'AbortError');
 		} finally {
+			if (
+				!loadedLiveBroadcast &&
+				!wasAborted &&
+				seq === this.broadcastFetchSeq[stationId] &&
+				stationId === this.activeBroadcastStation
+			) {
+				try {
+					const { createSampleBroadcastDay } = await import('$lib/data/sampleBroadcast');
+					if (seq === this.broadcastFetchSeq[stationId] && stationId === this.activeBroadcastStation) {
+						const fallbackDay = createSampleBroadcastDay(targetDate, stationId);
+						this.stationBroadcasts[stationId] = fallbackDay;
+						this.pendingMorseText = fallbackDay.morseDispatch;
+						this.audio?.setMorseText(fallbackDay.morseDispatch);
+						if (this.liveMode) {
+							const pos = this.computeLivePosition(fallbackDay);
+							this.stationSegmentIndices[stationId] = pos.index;
+							this.setSegmentElapsed(pos.offsetSec);
+						} else {
+							this.stationSegmentIndices[stationId] = 0;
+							this.setSegmentElapsed(0);
+						}
+						this.lastTriggeredKey = null;
+					}
+				} catch {
+					// Keep lightweight standby broadcast shell if fallback import fails
+				}
+			}
 			if (seq === this.broadcastFetchSeq[stationId]) {
 				this.broadcastFetchControllers[stationId] = null;
 				this.isLoadingBroadcast = false;
@@ -367,8 +479,27 @@ class RadioStore {
 			this.power = 'WARMING_UP';
 			this.warmupProgress = 0;
 			this.isPaused = false;
-			await this.audio.setPower(true, this.isMuted ? 0 : this.volume);
-			this.audio.updateTuning(this.signalLock);
+
+			let audio: CenturyAudioGraph;
+			try {
+				audio = await this.ensureAudioGraph();
+			} catch {
+				if (this.power === 'WARMING_UP') {
+					this.power = 'OFF';
+					this.warmupProgress = 0;
+				}
+				return;
+			}
+			if (this.power !== 'WARMING_UP') {
+				return;
+			}
+
+			await audio.setPower(true, this.isMuted ? 0 : this.volume);
+			if (this.power !== 'WARMING_UP') {
+				await audio.setPower(false);
+				return;
+			}
+			audio.updateTuning(this.signalLock);
 			this.startLoop();
 
 			const targetDate = this.targetCenturyDate;
@@ -408,9 +539,9 @@ class RadioStore {
 			this.kfoxConsecutiveErrors = 0;
 			this.kfoxStreamError = null;
 			this.lastTriggeredKey = null;
-			this.audio.stopCurrentAudio();
+			this.audio?.stopCurrentAudio();
 			this.stopSpeech();
-			await this.audio.setPower(false);
+			await this.audio?.setPower(false);
 		}
 	}
 
@@ -420,14 +551,14 @@ class RadioStore {
 			this.isMuted = false;
 		}
 		if (this.power !== 'OFF') {
-			this.audio.setVolume(this.isMuted ? 0 : this.volume);
+			this.audio?.setVolume(this.isMuted ? 0 : this.volume);
 		}
 	}
 
 	toggleMute(): void {
 		this.isMuted = !this.isMuted;
 		if (this.power !== 'OFF') {
-			this.audio.setVolume(this.isMuted ? 0 : this.volume);
+			this.audio?.setVolume(this.isMuted ? 0 : this.volume);
 		}
 	}
 
@@ -439,13 +570,13 @@ class RadioStore {
 		if (!this.isPaused) {
 			this.isPaused = true;
 			this.liveMode = false;
-			this.audio.pausePlayback();
+			this.audio?.pausePlayback();
 			if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
 				window.speechSynthesis.pause();
 			}
 		} else {
 			this.isPaused = false;
-			void this.audio.resumePlayback();
+			void this.audio?.resumePlayback();
 			if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
 				window.speechSynthesis.resume();
 			}
@@ -469,7 +600,7 @@ class RadioStore {
 
 		if (maxDur <= 0) return;
 		const clamped = Math.max(0, Math.min(maxDur, targetSec));
-		const sought = this.audio.seekPlayback(clamped);
+		const sought = this.audio?.seekPlayback(clamped) ?? false;
 
 		if (sought || this.audioState === 'fallback') {
 			if (mode === 'music_78') {
@@ -501,7 +632,7 @@ class RadioStore {
 		this.dial.setFrequency(station.frequencyKHz, true);
 		this.syncFrequency(station.frequencyKHz);
 		if (this.power !== 'OFF') {
-			this.audio.playMechanicalDetentClick();
+			this.audio?.playMechanicalDetentClick();
 		}
 	}
 
@@ -538,9 +669,9 @@ class RadioStore {
 	private reloadForCurrentOffsets(): void {
 		const targetDate = this.targetCenturyDate;
 		this.isPaused = false;
-		this.stationBroadcasts.wcrn = createSampleBroadcastDay(targetDate, 'wcrn');
-		this.stationBroadcasts.wgn = createSampleBroadcastDay(targetDate, 'wgn');
-		this.stationBroadcasts['2lo'] = createSampleBroadcastDay(targetDate, '2lo');
+		this.stationBroadcasts.wcrn = createStandbyBroadcastDay(targetDate, 'wcrn');
+		this.stationBroadcasts.wgn = createStandbyBroadcastDay(targetDate, 'wgn');
+		this.stationBroadcasts['2lo'] = createStandbyBroadcastDay(targetDate, '2lo');
 		this.stationSegmentIndices.wcrn = 0;
 		this.stationSegmentIndices.wgn = 0;
 		this.stationSegmentIndices['2lo'] = 0;
@@ -555,7 +686,7 @@ class RadioStore {
 		this.ttsStatus = 'idle';
 		this.audioState = 'idle';
 		this.morseTape = '';
-		this.audio.stopCurrentAudio();
+		this.audio?.stopCurrentAudio();
 		this.stopSpeech();
 		void this.loadBroadcastForDate(targetDate, this.activeBroadcastStation);
 		void this.loadKfoxStream(targetDate);
@@ -687,19 +818,19 @@ class RadioStore {
 			: null;
 		this.frequencyKHz = nextFreq;
 		this.signalLock = computeSignalLock(nextFreq, this.stations);
-		this.audio.updateTuning(this.signalLock);
+		this.audio?.updateTuning(this.signalLock);
 
 		const bucket = Math.round(nextFreq / 15);
 		if (bucket !== this.lastClickBucket && this.power !== 'OFF') {
 			this.lastClickBucket = bucket;
-			this.audio.playMechanicalDetentClick();
+			this.audio?.playMechanicalDetentClick();
 		}
 
 		if (!this.isSignalLocked) {
 			this.isPaused = false;
 			this.stopSpeech();
 			if (this.audioState !== 'idle' || this.ttsStatus !== 'idle') {
-				this.audio.stopCurrentAudio();
+				this.audio?.stopCurrentAudio();
 				this.audioState = 'idle';
 				this.ttsStatus = 'idle';
 				this.lastTriggeredKey = null;
@@ -800,7 +931,7 @@ class RadioStore {
 	private advanceSchedule(dtSec: number): void {
 		if (this.isPaused) return;
 		const mode = this.isSignalLocked ? this.signalLock.nearestStation?.programMode : null;
-		const progress = this.audio.getPlaybackProgress();
+		const progress = this.audio?.getPlaybackProgress() ?? null;
 
 		if (mode === 'music_78') {
 			if (progress) {
@@ -873,7 +1004,7 @@ class RadioStore {
 			nextSeg &&
 			['STATION_ID', 'RADIO_DRAMA', 'VARIETY_HOUR', 'CONCERT_HALL', 'NEWS_BULLETIN'].includes(nextSeg.type)
 		) {
-			this.audio.playStationChime();
+			this.audio?.playStationChime();
 		}
 		void this.triggerCurrentModeAudio(0);
 	}
@@ -885,7 +1016,7 @@ class RadioStore {
 		if (!nextSeg) return;
 		const warmUrl = nextSeg.introAudioUrl || (nextSeg.audio.sourceType === 'tts_blob' ? nextSeg.audio.url : null);
 		if (warmUrl && warmUrl.startsWith('/api/tts')) {
-			void this.audio.prefetchAudioUrl(warmUrl);
+			void this.audio?.prefetchAudioUrl(warmUrl);
 		}
 	}
 
@@ -907,13 +1038,13 @@ class RadioStore {
 
 		this.kfoxStreamError = null;
 		this.stopSpeech();
-		this.audio.stopCurrentAudio();
+		this.audio?.stopCurrentAudio();
 		this.ttsStatus = 'streaming';
 		this.audioState = 'buffering';
 		this.activeTrackDurationSec = track.durationSec;
 
 		if (startOffsetSec < 1) {
-			this.audio.playVinylNeedleDrop();
+			this.audio?.playVinylNeedleDrop();
 		}
 
 		let errorHandled = false;
@@ -930,7 +1061,7 @@ class RadioStore {
 			this.kfoxConsecutiveErrors += 1;
 
 			if (this.kfoxConsecutiveErrors >= RadioStore.MAX_KFOX_CONSECUTIVE_ERRORS) {
-				this.audio.stopCurrentAudio();
+				this.audio?.stopCurrentAudio();
 				this.audioState = 'stream_error';
 				this.ttsStatus = 'fallback';
 				this.kfoxStreamError =
@@ -946,41 +1077,42 @@ class RadioStore {
 			void this.triggerKfoxTrack(0);
 		};
 
-		const started = await this.audio.playStreamUrl(track.audioUrl, {
-			startOffsetSec,
-			onLoaded: (dur) => {
-				if (this.lastTriggeredKey !== key) return;
-				this.kfoxConsecutiveErrors = 0;
-				this.kfoxStreamError = null;
-				this.activeTrackDurationSec = dur;
-				this.audioState = 'playing_78rpm';
-			},
-			onBufferingChange: (buffering) => {
-				if (this.power !== 'ON' || this.lastTriggeredKey !== key) return;
-				if (buffering) {
-					this.audioState = 'buffering';
-				} else if (this.audioState === 'buffering') {
-					this.audioState = 'playing_78rpm';
-				}
-			},
-			onEnded: () => {
-				if (
-					this.power === 'ON' &&
-					this.isSignalLocked &&
-					this.signalLock.nearestStation?.programMode === 'music_78' &&
-					this.lastTriggeredKey === key
-				) {
+		const started =
+			(await this.audio?.playStreamUrl(track.audioUrl, {
+				startOffsetSec,
+				onLoaded: (dur) => {
+					if (this.lastTriggeredKey !== key) return;
 					this.kfoxConsecutiveErrors = 0;
-					this.kfoxIndex = (this.kfoxIndex + 1) % this.kfoxPlaylist.length;
-					this.setKfoxElapsed(0);
-					this.lastTriggeredKey = null;
-					void this.triggerKfoxTrack(0);
+					this.kfoxStreamError = null;
+					this.activeTrackDurationSec = dur;
+					this.audioState = 'playing_78rpm';
+				},
+				onBufferingChange: (buffering) => {
+					if (this.power !== 'ON' || this.lastTriggeredKey !== key) return;
+					if (buffering) {
+						this.audioState = 'buffering';
+					} else if (this.audioState === 'buffering') {
+						this.audioState = 'playing_78rpm';
+					}
+				},
+				onEnded: () => {
+					if (
+						this.power === 'ON' &&
+						this.isSignalLocked &&
+						this.signalLock.nearestStation?.programMode === 'music_78' &&
+						this.lastTriggeredKey === key
+					) {
+						this.kfoxConsecutiveErrors = 0;
+						this.kfoxIndex = (this.kfoxIndex + 1) % this.kfoxPlaylist.length;
+						this.setKfoxElapsed(0);
+						this.lastTriggeredKey = null;
+						void this.triggerKfoxTrack(0);
+					}
+				},
+				onError: (reason) => {
+					handleStreamFailure(reason);
 				}
-			},
-			onError: (reason) => {
-				handleStreamFailure(reason);
-			}
-		});
+			})) ?? false;
 
 		if (this.power !== 'ON' || this.lastTriggeredKey !== key) {
 			return;
@@ -1001,8 +1133,9 @@ class RadioStore {
 		}
 
 		if (mode === 'morse_code') {
-			this.audio.setMorseText(this.broadcastDay.morseDispatch);
-			this.audio.stopCurrentAudio();
+			this.pendingMorseText = this.broadcastDay.morseDispatch;
+			this.audio?.setMorseText(this.broadcastDay.morseDispatch);
+			this.audio?.stopCurrentAudio();
 			this.stopSpeech();
 			this.ttsStatus = 'idle';
 			this.audioState = 'idle';
@@ -1010,7 +1143,7 @@ class RadioStore {
 		}
 
 		if (mode === 'time_signal') {
-			this.audio.stopCurrentAudio();
+			this.audio?.stopCurrentAudio();
 			this.stopSpeech();
 			this.ttsStatus = 'idle';
 			this.audioState = 'idle';
@@ -1029,7 +1162,7 @@ class RadioStore {
 		this.lastTriggeredKey = key;
 
 		this.stopSpeech();
-		this.audio.stopCurrentAudio();
+		this.audio?.stopCurrentAudio();
 		this.activeTrackDurationSec = seg.durationSec;
 
 		if (seg.audio.sourceType === 'internet_archive') {
@@ -1038,41 +1171,42 @@ class RadioStore {
 				if (this.power !== 'ON' || this.lastTriggeredKey !== key) return;
 				this.audioState = 'buffering';
 				if (archiveOffset < 1) {
-					this.audio.playVinylNeedleDrop();
+					this.audio?.playVinylNeedleDrop();
 				}
 				let archiveFailed = false;
 				const handleArchiveFailure = () => {
 					if (archiveFailed || this.power !== 'ON' || this.lastTriggeredKey !== key) return;
 					archiveFailed = true;
-					this.audio.stopCurrentAudio();
+					this.audio?.stopCurrentAudio();
 					this.audioState = 'fallback';
 					this.ttsStatus = 'fallback';
 				};
 
-				const streamed = await this.audio.playStreamUrl(seg.audio.url, {
-					startOffsetSec: archiveOffset,
-					onLoaded: (dur) => {
-						if (this.lastTriggeredKey !== key) return;
-						this.activeTrackDurationSec = dur;
-						this.audioState = 'playing_78rpm';
-					},
-					onBufferingChange: (buffering) => {
-						if (this.power !== 'ON' || this.lastTriggeredKey !== key) return;
-						if (buffering) {
-							this.audioState = 'buffering';
-						} else if (this.audioState === 'buffering') {
+				const streamed =
+					(await this.audio?.playStreamUrl(seg.audio.url, {
+						startOffsetSec: archiveOffset,
+						onLoaded: (dur) => {
+							if (this.lastTriggeredKey !== key) return;
+							this.activeTrackDurationSec = dur;
 							this.audioState = 'playing_78rpm';
+						},
+						onBufferingChange: (buffering) => {
+							if (this.power !== 'ON' || this.lastTriggeredKey !== key) return;
+							if (buffering) {
+								this.audioState = 'buffering';
+							} else if (this.audioState === 'buffering') {
+								this.audioState = 'playing_78rpm';
+							}
+						},
+						onEnded: () => {
+							if (this.power === 'ON' && this.lastTriggeredKey === key) {
+								this.advanceToNextSegment();
+							}
+						},
+						onError: () => {
+							handleArchiveFailure();
 						}
-					},
-					onEnded: () => {
-						if (this.power === 'ON' && this.lastTriggeredKey === key) {
-							this.advanceToNextSegment();
-						}
-					},
-					onError: () => {
-						handleArchiveFailure();
-					}
-				});
+					})) ?? false;
 				if (this.power !== 'ON' || this.lastTriggeredKey !== key) {
 					return;
 				}
@@ -1087,20 +1221,21 @@ class RadioStore {
 			// Play announcer intro before spinning the 78rpm record unless seeking past intro
 			if (seg.introAudioUrl && startOffsetSec < 14) {
 				this.audioState = 'buffering';
-				const playedIntro = await this.audio.playAudioUrl(seg.introAudioUrl, {
-					startOffsetSec,
-					onLoaded: (dur) => {
-						if (this.power === 'ON' && this.lastTriggeredKey === key) {
-							this.activeTrackDurationSec = dur;
-							this.audioState = 'playing_intro';
+				const playedIntro =
+					(await this.audio?.playAudioUrl(seg.introAudioUrl, {
+						startOffsetSec,
+						onLoaded: (dur) => {
+							if (this.power === 'ON' && this.lastTriggeredKey === key) {
+								this.activeTrackDurationSec = dur;
+								this.audioState = 'playing_intro';
+							}
+						},
+						onEnded: () => {
+							if (this.power === 'ON' && this.lastTriggeredKey === key) {
+								void playArchivePart(0);
+							}
 						}
-					},
-					onEnded: () => {
-						if (this.power === 'ON' && this.lastTriggeredKey === key) {
-							void playArchivePart(0);
-						}
-					}
-				});
+					})) ?? false;
 				if (this.power !== 'ON' || this.lastTriggeredKey !== key) {
 					return;
 				}
@@ -1117,20 +1252,21 @@ class RadioStore {
 		if (seg.audio.sourceType === 'tts_blob' && seg.audio.url.startsWith('/api/tts')) {
 			this.ttsStatus = 'streaming';
 			this.audioState = 'buffering';
-			const played = await this.audio.playAudioUrl(seg.audio.url, {
-				startOffsetSec,
-				onLoaded: (dur) => {
-					if (this.power === 'ON' && this.lastTriggeredKey === key) {
-						this.activeTrackDurationSec = dur;
-						this.audioState = 'playing_voice';
+			const played =
+				(await this.audio?.playAudioUrl(seg.audio.url, {
+					startOffsetSec,
+					onLoaded: (dur) => {
+						if (this.power === 'ON' && this.lastTriggeredKey === key) {
+							this.activeTrackDurationSec = dur;
+							this.audioState = 'playing_voice';
+						}
+					},
+					onEnded: () => {
+						if (this.power === 'ON' && this.lastTriggeredKey === key) {
+							this.advanceToNextSegment();
+						}
 					}
-				},
-				onEnded: () => {
-					if (this.power === 'ON' && this.lastTriggeredKey === key) {
-						this.advanceToNextSegment();
-					}
-				}
-			});
+				})) ?? false;
 			if (this.power !== 'ON' || this.lastTriggeredKey !== key) {
 				return;
 			}
@@ -1222,7 +1358,7 @@ class RadioStore {
 		this.kfoxFetchController?.abort();
 		this.kfoxFetchController = null;
 		this.stopSpeech();
-		this.audio.destroy();
+		this.audio?.destroy();
 	}
 }
 

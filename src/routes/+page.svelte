@@ -1,6 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
-	import BraunLabSkin from '$lib/components/BraunLabSkin.svelte';
+	import { onDestroy, onMount, type Component } from 'svelte';
 	import BroadcasterDeskSkin from '$lib/components/BroadcasterDeskSkin.svelte';
 	import ThemeToggle from '$lib/components/ThemeToggle.svelte';
 	import { radio } from '$lib/state/radioStore.svelte';
@@ -14,13 +13,35 @@
 	const VIEW_STORAGE_KEY = 'century-radio-view';
 
 	let activeSkin = $state<ViewSkin>('desk');
+	let LabSkinComponent = $state<Component | null>(null);
+	let labSkinLoadPromise: Promise<void> | null = null;
+	let labSkinLoadError = $state(false);
 	let shortcutsEnabled = $state(true);
+
+	function ensureLabSkin(): Promise<void> {
+		if (LabSkinComponent) return Promise.resolve();
+		if (!labSkinLoadPromise) {
+			labSkinLoadError = false;
+			labSkinLoadPromise = import('$lib/components/BraunLabSkin.svelte')
+				.then((mod) => {
+					LabSkinComponent = mod.default;
+				})
+				.catch(() => {
+					labSkinLoadError = true;
+					labSkinLoadPromise = null;
+				});
+		}
+		return labSkinLoadPromise;
+	}
 
 	onMount(() => {
 		try {
 			const saved = localStorage.getItem(VIEW_STORAGE_KEY);
 			if (saved === 'lab' || saved === 'desk') {
 				activeSkin = saved;
+				if (saved === 'lab') {
+					void ensureLabSkin();
+				}
 			}
 		} catch {}
 
@@ -38,6 +59,9 @@
 
 	function switchView(next: ViewSkin) {
 		activeSkin = next;
+		if (next === 'lab') {
+			void ensureLabSkin();
+		}
 		try {
 			localStorage.setItem(VIEW_STORAGE_KEY, next);
 		} catch {}
@@ -79,7 +103,7 @@
 
 <svelte:window
 	onkeydown={handleGlobalKeydown}
-	onpointerdown={() => void radio.audio.ensureUnlocked()}
+	onpointerdown={() => void radio.audio?.ensureUnlocked()}
 />
 
 <div data-skin={activeSkin} class="min-h-dvh bg-[var(--cr-page-bg)] text-[var(--cr-text)] transition-colors duration-200">
@@ -162,8 +186,32 @@
 	<main id="main-content" tabindex="-1" class="px-4 pb-6 pt-5">
 		{#if activeSkin === 'desk'}
 			<BroadcasterDeskSkin />
+		{:else if LabSkinComponent}
+			<LabSkinComponent />
 		{:else}
-			<BraunLabSkin />
+			<section
+				aria-label="Loading Listener Receiver"
+				class="mx-auto max-w-5xl rounded-xl border border-[var(--cr-border-strong)] bg-[var(--cr-chassis)] p-6 text-[var(--cr-text)] sm:p-9"
+			>
+				{#if labSkinLoadError}
+					<div class="flex flex-wrap items-center justify-between gap-3">
+						<p class="font-mono text-xs text-[var(--cr-muted)]">
+							Unable to load Listener Receiver view.
+						</p>
+						<button
+							type="button"
+							onclick={() => void ensureLabSkin()}
+							class="century-control century-tap rounded-sm border border-[var(--cr-border-strong)] bg-[var(--cr-panel)] px-3 py-1.5 font-mono text-xs font-semibold text-[var(--cr-text)]"
+						>
+							Retry
+						</button>
+					</div>
+				{:else}
+					<p class="font-mono text-xs tracking-wider text-[var(--cr-muted)] uppercase" role="status">
+						Loading Listener Receiver…
+					</p>
+				{/if}
+			</section>
 		{/if}
 	</main>
 

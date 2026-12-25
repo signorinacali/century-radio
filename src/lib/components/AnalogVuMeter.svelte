@@ -13,7 +13,7 @@
 		let smoothed = 0;
 
 		const tick = () => {
-			const rms = radio.audio.getRmsLevel();
+			const rms = radio.audio?.getRmsLevel() ?? 0;
 			// Asymmetric VU ballistics: fast attack, slower decay
 			const coeff = rms > smoothed ? 0.35 : 0.08;
 			smoothed += (rms - smoothed) * coeff;
