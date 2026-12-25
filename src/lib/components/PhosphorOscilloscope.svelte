@@ -10,13 +10,15 @@
 		if (!ctx) return;
 
 		const isPowered = radio.power !== 'OFF';
+		const isPaused = radio.isPaused;
+		const animate = radio.shouldAnimateTelemetry;
 		const currentVariant = variant;
 
 		const drawFrame = (solidClear: boolean) => {
 			const width = canvasEl.width;
 			const height = canvasEl.height;
 
-			// CRT phosphor persistence trail (or solid clear when powered off)
+			// CRT phosphor persistence trail (or solid clear when powered off or static)
 			ctx.fillStyle = solidClear
 				? currentVariant === 'phosphor'
 					? 'rgb(9, 18, 13)'
@@ -37,16 +39,21 @@
 			ctx.lineTo(width / 2, height);
 			ctx.stroke();
 
-			const samples = isPowered ? radio.audio.getTimeDomainData() : null;
+			const samples = isPowered && !isPaused ? radio.audio.getTimeDomainData() : null;
+			const traceAlpha = animate
+				? 0.35 + radio.warmupProgress * 0.65
+				: isPowered && !isPaused
+					? 0.85
+					: 0.35;
 
 			ctx.strokeStyle =
 				currentVariant === 'phosphor'
-					? `rgba(74, 222, 128, ${0.35 + radio.warmupProgress * 0.65})`
-					: `rgba(251, 191, 36, ${0.35 + radio.warmupProgress * 0.65})`;
+					? `rgba(74, 222, 128, ${traceAlpha})`
+					: `rgba(251, 191, 36, ${traceAlpha})`;
 			ctx.lineWidth = 1.8;
 			ctx.beginPath();
 
-			if (!samples || !isPowered) {
+			if (!samples || !isPowered || isPaused) {
 				ctx.moveTo(0, height / 2);
 				ctx.lineTo(width, height / 2);
 			} else {
@@ -61,7 +68,7 @@
 			ctx.stroke();
 		};
 
-		if (!isPowered) {
+		if (!animate) {
 			drawFrame(true);
 			return;
 		}

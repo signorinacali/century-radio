@@ -2,7 +2,9 @@
 	import { onDestroy, onMount } from 'svelte';
 	import BraunLabSkin from '$lib/components/BraunLabSkin.svelte';
 	import BroadcasterDeskSkin from '$lib/components/BroadcasterDeskSkin.svelte';
+	import MotionToggle from '$lib/components/MotionToggle.svelte';
 	import ThemeToggle from '$lib/components/ThemeToggle.svelte';
+	import { motionPreference } from '$lib/state/motionPreference.svelte';
 	import { radio } from '$lib/state/radioStore.svelte';
 	import {
 		SHORTCUTS_STORAGE_KEY,
@@ -28,12 +30,17 @@
 			shortcutsEnabled = parseShortcutsEnabled(localStorage.getItem(SHORTCUTS_STORAGE_KEY));
 		} catch {}
 
+		const disconnectMotion = motionPreference.connect();
+
 		const onStorage = (e: StorageEvent) => {
 			if (e.key !== SHORTCUTS_STORAGE_KEY) return;
 			shortcutsEnabled = parseShortcutsEnabled(e.newValue);
 		};
 		window.addEventListener('storage', onStorage);
-		return () => window.removeEventListener('storage', onStorage);
+		return () => {
+			disconnectMotion();
+			window.removeEventListener('storage', onStorage);
+		};
 	});
 
 	function switchView(next: ViewSkin) {
@@ -82,7 +89,11 @@
 	onpointerdown={() => void radio.audio.ensureUnlocked()}
 />
 
-<div data-skin={activeSkin} class="min-h-dvh bg-[var(--cr-page-bg)] text-[var(--cr-text)] transition-colors duration-200">
+<div
+	data-skin={activeSkin}
+	data-reduce-motion={motionPreference.isReducedMotion ? 'true' : undefined}
+	class="min-h-dvh bg-[var(--cr-page-bg)] text-[var(--cr-text)] transition-colors duration-200"
+>
 	<a
 		href="#main-content"
 		class="visually-hidden fixed left-3 top-3 z-50 rounded-md bg-[var(--cr-text)] px-3 py-2 font-mono text-xs text-[var(--cr-chassis)]"
@@ -155,6 +166,7 @@
 				</button>
 			</div>
 
+			<MotionToggle />
 			<ThemeToggle />
 		</div>
 	</header>

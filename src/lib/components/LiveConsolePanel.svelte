@@ -130,9 +130,13 @@
 				<span
 					aria-hidden="true"
 					class="inline-block h-2 w-2 rounded-full transition-opacity duration-75"
-					style="background-color: {radio.power === 'ON' && radio.naaPulseActive
+					style="background-color: {radio.power === 'ON' &&
+					(!radio.shouldAnimateTelemetry || radio.naaPulseActive)
 						? '#22c55e'
-						: '#78716c'}; opacity: {radio.power === 'ON' && radio.naaPulseActive ? 1 : 0.45};"
+						: '#78716c'}; opacity: {radio.power === 'ON' &&
+					(!radio.shouldAnimateTelemetry || radio.naaPulseActive)
+						? 1
+						: 0.45};"
 				></span>
 				{radio.power === 'ON' ? '1 Hz Arlington Sync' : 'Standby'}
 			</span>
