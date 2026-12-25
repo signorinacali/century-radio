@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SIGNAL_LOCK_THRESHOLD } from '../src/lib/physics/dialPhysics';
 import { radio } from '../src/lib/state/radioStore.svelte';
-import { formatAudioStatusLabel } from '../src/lib/utils/formatters';
+import {
+	formatAudioStatusLabel,
+	formatFrequencyValueText,
+	formatVolumeValueText
+} from '../src/lib/utils/formatters';
 
 describe('formatAudioStatusLabel', () => {
 	it('returns STANDBY and TUBES WARMING regardless of lock state', () => {
@@ -25,6 +29,27 @@ describe('formatAudioStatusLabel', () => {
 		expect(formatAudioStatusLabel('ON', 'playing_voice', true)).toBe('ON AIR • VOICE');
 		expect(formatAudioStatusLabel('ON', 'playing_78rpm', true)).toBe('78RPM TURNTABLE');
 		expect(formatAudioStatusLabel('ON', 'fallback', true)).toBe('TRANSCRIPT / SPEECH');
+	});
+});
+
+describe('Slider aria-valuetext formatters', () => {
+	it('formats volume slider value text for unmuted and muted states', () => {
+		expect(formatVolumeValueText(0.8, false)).toBe('80 percent');
+		expect(formatVolumeValueText(0, false)).toBe('0 percent');
+		expect(formatVolumeValueText(1, false)).toBe('100 percent');
+		expect(formatVolumeValueText(1.5, false)).toBe('100 percent');
+		expect(formatVolumeValueText(-0.2, false)).toBe('0 percent');
+		expect(formatVolumeValueText(Number.NaN, false)).toBe('0 percent');
+		expect(formatVolumeValueText(0.8, true)).toBe('Muted, 0 percent');
+		expect(formatVolumeValueText(0, true)).toBe('Muted, 0 percent');
+	});
+
+	it('formats frequency slider value text for locked stations and static frequencies', () => {
+		expect(formatFrequencyValueText(710, 'WCRN-AM')).toBe('710 kilohertz, WCRN-AM');
+		expect(formatFrequencyValueText(830.4, '2LO')).toBe('830 kilohertz, 2LO');
+		expect(formatFrequencyValueText(1100, null)).toBe('1100 kilohertz');
+		expect(formatFrequencyValueText(1100.6, '')).toBe('1101 kilohertz');
+		expect(formatFrequencyValueText(980)).toBe('980 kilohertz');
 	});
 });
 

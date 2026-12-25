@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { radio } from '$lib/state/radioStore.svelte';
+	import { formatVolumeValueText } from '$lib/utils/formatters';
 	import ToggleButton from '../ui/ToggleButton.svelte';
 
 	let {
@@ -37,6 +38,7 @@
 		max="1"
 		step="0.01"
 		value={effectiveVolume}
+		aria-valuetext={formatVolumeValueText(radio.volume, radio.isMuted)}
 		class="century-slider"
 		style="--attr-min: 0; --attr-max: 1; --control-value: {effectiveVolume};"
 		oninput={(e) => radio.setVolume(Number((e.currentTarget as HTMLInputElement).value))}

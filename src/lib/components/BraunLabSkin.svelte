@@ -2,7 +2,7 @@
 	import { formatCenturyDateLong } from '$lib/data/sampleBroadcast';
 	import { AM_MAX_KHZ, AM_MIN_KHZ } from '$lib/physics/dialPhysics';
 	import { radio } from '$lib/state/radioStore.svelte';
-	import { formatClockSec } from '$lib/utils/formatters';
+	import { formatClockSec, formatFrequencyValueText } from '$lib/utils/formatters';
 	import {
 		computeDialStationMarkers,
 		frequencyToPercent,
@@ -250,7 +250,10 @@
 				max={AM_MAX_KHZ}
 				step="1"
 				value={Math.round(radio.frequencyKHz)}
-				aria-valuetext={`${Math.round(radio.frequencyKHz)} kilohertz`}
+				aria-valuetext={formatFrequencyValueText(
+					radio.frequencyKHz,
+					radio.isSignalLocked ? radio.activeStationMeta.callsign : null
+				)}
 				class="century-slider"
 				style="--attr-min: {AM_MIN_KHZ}; --attr-max: {AM_MAX_KHZ}; --control-value: {radio.frequencyKHz};"
 				oninput={(e) => radio.setFrequency(Number((e.currentTarget as HTMLInputElement).value), true)}

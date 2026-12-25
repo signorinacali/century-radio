@@ -3,6 +3,7 @@
 	import BraunLabSkin from '$lib/components/BraunLabSkin.svelte';
 	import BroadcasterDeskSkin from '$lib/components/BroadcasterDeskSkin.svelte';
 	import ThemeToggle from '$lib/components/ThemeToggle.svelte';
+	import { liveAnnouncer } from '$lib/state/liveAnnouncer.svelte';
 	import { radio } from '$lib/state/radioStore.svelte';
 	import {
 		SHORTCUTS_STORAGE_KEY,
@@ -37,10 +38,16 @@
 	});
 
 	function switchView(next: ViewSkin) {
+		if (activeSkin === next) return;
 		activeSkin = next;
 		try {
 			localStorage.setItem(VIEW_STORAGE_KEY, next);
 		} catch {}
+		liveAnnouncer.announce(
+			next === 'desk'
+				? "Switched to Broadcaster's Desk view."
+				: 'Switched to Listener Receiver view.'
+		);
 	}
 
 	function toggleShortcuts() {
@@ -48,6 +55,9 @@
 		try {
 			localStorage.setItem(SHORTCUTS_STORAGE_KEY, String(shortcutsEnabled));
 		} catch {}
+		liveAnnouncer.announce(
+			shortcutsEnabled ? 'Keyboard shortcuts enabled.' : 'Keyboard shortcuts disabled.'
+		);
 	}
 
 	function handleGlobalKeydown(e: KeyboardEvent) {
@@ -91,12 +101,8 @@
 	</a>
 
 	<!-- Accessible Live Status Announcement -->
-	<div class="visually-hidden" aria-live="polite" aria-atomic="true">
-		{#if radio.power === 'ON'}
-			{radio.isSignalLocked
-				? `Tuned to ${radio.activeStationMeta.callsign} at ${Math.round(radio.frequencyKHz)} kilohertz, ${radio.broadcastDay.id}`
-				: `Static at ${Math.round(radio.frequencyKHz)} kilohertz`}
-		{/if}
+	<div class="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
+		{liveAnnouncer.message}
 	</div>
 
 	<header class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 border-b border-[var(--cr-border)] px-4 pt-6 pb-4">
