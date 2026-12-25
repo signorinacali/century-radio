@@ -9,7 +9,10 @@ import {
 	getCachedJson,
 	hasBlobToken,
 	listCachedAudioKeys,
-	setCachedAudio
+	parseByteRangeHeader,
+	setCachedAudio,
+	sliceBytesForRange,
+	type ParsedByteRange
 } from '$lib/server/cache/blobCache';
 import {
 	synthesizeBroadcastScript,
@@ -68,9 +71,29 @@ export function buildTtsCacheKey(req: {
 }
 
 export type ResolveTtsAudioResult =
-	| { ok: true; stream: ReadableStream<Uint8Array>; bytes?: never; cacheKey: string; fromCache: true }
-	| { ok: true; bytes: Uint8Array; stream?: never; cacheKey: string; fromCache: boolean }
-	| { ok: false; status: number; error: string };
+	| {
+			ok: true;
+			stream: ReadableStream<Uint8Array>;
+			bytes?: never;
+			cacheKey: string;
+			fromCache: true;
+			status?: 200 | 206;
+			contentLength?: number;
+			totalSize?: number;
+			contentRange?: string;
+	  }
+	| {
+			ok: true;
+			bytes: Uint8Array;
+			stream?: never;
+			cacheKey: string;
+			fromCache: boolean;
+			status?: 200 | 206;
+			contentLength?: number;
+			totalSize?: number;
+			contentRange?: string;
+	  }
+	| { ok: false; status: number; error: string; totalSize?: number };
 
 export interface ResolveTtsAudioOptions {
 	/** Preloaded BroadcastDay to avoid re-fetching via getOrCreateBroadcastDay. */
@@ -79,6 +102,8 @@ export interface ResolveTtsAudioOptions {
 	skipCacheRead?: boolean;
 	/** Optional wall-clock deadline (epoch ms) forwarded to Deepgram synthesis. */
 	deadlineAt?: number;
+	/** Optional HTTP Range header (e.g. `bytes=0-1023`) to forward to Blob or slice cached/synthesized audio. */
+	range?: string;
 }
 
 /**
@@ -99,16 +124,56 @@ export async function resolveTtsAudio(
 		return { ok: false, status: 400, error: 'Invalid date or segment parameter' };
 	}
 
+	let parsedRange: Extract<ParsedByteRange, { ok: true }> | null = null;
+	if (options.range !== undefined && options.range.trim().length > 0) {
+		const parsed = parseByteRangeHeader(options.range);
+		if (!parsed.ok) {
+			return parsed.reason === 'unsatisfiable'
+				? { ok: false, status: 416, error: 'Range Not Satisfiable' }
+				: { ok: false, status: 400, error: 'Invalid Range header' };
+		}
+		parsedRange = parsed;
+	}
+
 	const stationId = normalizeStationId(req.stationId);
 	const cacheKey = buildTtsCacheKey({ ...req, stationId });
 
 	if (!options.skipCacheRead) {
-		const cached = await getCachedAudioStream(cacheKey);
+		const cached = await getCachedAudioStream(
+			cacheKey,
+			parsedRange ? { range: parsedRange.normalized } : undefined
+		);
 		if (cached) {
-			if (cached.kind === 'stream') {
-				return { ok: true, stream: cached.stream, cacheKey, fromCache: true };
+			if (cached.kind === 'range_not_satisfiable') {
+				return {
+					ok: false,
+					status: 416,
+					error: 'Range Not Satisfiable',
+					...(cached.totalSize !== undefined ? { totalSize: cached.totalSize } : {})
+				};
 			}
-			return { ok: true, bytes: cached.bytes, cacheKey, fromCache: true };
+			if (cached.kind === 'stream') {
+				return {
+					ok: true,
+					stream: cached.stream,
+					cacheKey,
+					fromCache: true,
+					status: cached.status ?? 200,
+					...(cached.contentLength !== undefined ? { contentLength: cached.contentLength } : {}),
+					...(cached.totalSize !== undefined ? { totalSize: cached.totalSize } : {}),
+					...(cached.contentRange ? { contentRange: cached.contentRange } : {})
+				};
+			}
+			return {
+				ok: true,
+				bytes: cached.bytes,
+				cacheKey,
+				fromCache: true,
+				status: cached.status ?? 200,
+				contentLength: cached.contentLength ?? cached.bytes.byteLength,
+				totalSize: cached.totalSize ?? cached.bytes.byteLength,
+				...(cached.contentRange ? { contentRange: cached.contentRange } : {})
+			};
 		}
 	}
 
@@ -138,7 +203,38 @@ export async function resolveTtsAudio(
 					);
 
 		await setCachedAudio(cacheKey, audioBytes, 'audio/mpeg');
-		return { ok: true, bytes: audioBytes, cacheKey, fromCache: false };
+
+		if (parsedRange) {
+			const sliced = sliceBytesForRange(audioBytes, parsedRange);
+			if (!sliced.ok) {
+				return {
+					ok: false,
+					status: 416,
+					error: 'Range Not Satisfiable',
+					totalSize: sliced.totalSize
+				};
+			}
+			return {
+				ok: true,
+				bytes: sliced.bytes,
+				cacheKey,
+				fromCache: false,
+				status: 206,
+				contentLength: sliced.bytes.byteLength,
+				totalSize: sliced.totalSize,
+				contentRange: sliced.contentRange
+			};
+		}
+
+		return {
+			ok: true,
+			bytes: audioBytes,
+			cacheKey,
+			fromCache: false,
+			status: 200,
+			contentLength: audioBytes.byteLength,
+			totalSize: audioBytes.byteLength
+		};
 	} catch (err) {
 		return {
 			ok: false,

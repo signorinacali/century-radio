@@ -279,7 +279,7 @@ describe('RadioStore voice recovery and browser speech lifecycle', () => {
 		stubSpeechSynthesis();
 		let resolveRetry!: (played: boolean) => void;
 		const playSpy = vi
-			.spyOn(radio.audio, 'playAudioUrl')
+			.spyOn(radio.audio, 'playStreamUrl')
 			.mockResolvedValueOnce(false)
 			.mockImplementationOnce(
 				() =>
@@ -314,7 +314,7 @@ describe('RadioStore voice recovery and browser speech lifecycle', () => {
 	it('ignores aborted /api/tts results after power-off, segment skip, or station switch', async () => {
 		stubSpeechSynthesis();
 		let resolvePending!: (played: boolean) => void;
-		vi.spyOn(radio.audio, 'playAudioUrl').mockImplementationOnce(
+		vi.spyOn(radio.audio, 'playStreamUrl').mockImplementationOnce(
 			() =>
 				new Promise<boolean>((resolve) => {
 					resolvePending = resolve;
@@ -349,7 +349,7 @@ describe('RadioStore voice recovery and browser speech lifecycle', () => {
 
 		// Station switch to NAA-TIME while request is in flight
 		let resolveSecond!: (played: boolean) => void;
-		vi.spyOn(radio.audio, 'playAudioUrl').mockImplementationOnce(
+		vi.spyOn(radio.audio, 'playStreamUrl').mockImplementationOnce(
 			() =>
 				new Promise<boolean>((resolve) => {
 					resolveSecond = resolve;
@@ -373,7 +373,7 @@ describe('RadioStore voice recovery and browser speech lifecycle', () => {
 
 	it('starts browser speech immediately on toggle, pauses fallback timer while speaking, and advances on onend', async () => {
 		stubSpeechSynthesis();
-		const playSpy = vi.spyOn(radio.audio, 'playAudioUrl').mockResolvedValue(false);
+		const playSpy = vi.spyOn(radio.audio, 'playStreamUrl').mockResolvedValue(false);
 		vi.spyOn(radio.audio, 'stopCurrentAudio').mockImplementation(() => {});
 		vi.spyOn(radio.audio, 'playStationChime').mockImplementation(() => {});
 

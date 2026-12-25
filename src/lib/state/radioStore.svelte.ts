@@ -883,9 +883,11 @@ class RadioStore {
 		if (list.length <= 1) return;
 		const nextSeg = list[(this.currentSegmentIndex + 1) % list.length];
 		if (!nextSeg) return;
-		const warmUrl = nextSeg.introAudioUrl || (nextSeg.audio.sourceType === 'tts_blob' ? nextSeg.audio.url : null);
-		if (warmUrl && warmUrl.startsWith('/api/tts')) {
-			void this.audio.prefetchAudioUrl(warmUrl);
+		// Only prefetch short announcer intros into the byte-capped decodedCache;
+		// long main narration streams progressively via HTMLAudioElement.
+		const introUrl = nextSeg.introAudioUrl;
+		if (introUrl && introUrl.startsWith('/api/tts')) {
+			void this.audio.prefetchAudioUrl(introUrl);
 		}
 	}
 
@@ -1117,7 +1119,20 @@ class RadioStore {
 		if (seg.audio.sourceType === 'tts_blob' && seg.audio.url.startsWith('/api/tts')) {
 			this.ttsStatus = 'streaming';
 			this.audioState = 'buffering';
-			const played = await this.audio.playAudioUrl(seg.audio.url, {
+			let ttsFailed = false;
+			const enterTtsFallback = () => {
+				if (ttsFailed || this.power !== 'ON' || this.lastTriggeredKey !== key) return;
+				ttsFailed = true;
+				this.audio.stopCurrentAudio();
+				this.ttsStatus = 'fallback';
+				this.audioState = 'fallback';
+				console.warn(
+					`[century-radio] TTS narration unavailable for segment ${seg.id} — degrading to transcript/static mode`
+				);
+				this.maybeSpeakFallback(seg, key);
+			};
+
+			const played = await this.audio.playStreamUrl(seg.audio.url, {
 				startOffsetSec,
 				onLoaded: (dur) => {
 					if (this.power === 'ON' && this.lastTriggeredKey === key) {
@@ -1125,20 +1140,35 @@ class RadioStore {
 						this.audioState = 'playing_voice';
 					}
 				},
+				onBufferingChange: (buffering) => {
+					if (this.power !== 'ON' || this.lastTriggeredKey !== key || ttsFailed) return;
+					if (buffering) {
+						this.audioState = 'buffering';
+					} else if (this.audioState === 'buffering') {
+						this.audioState = 'playing_voice';
+					}
+				},
 				onEnded: () => {
 					if (this.power === 'ON' && this.lastTriggeredKey === key) {
 						this.advanceToNextSegment();
 					}
+				},
+				onError: () => {
+					enterTtsFallback();
 				}
 			});
 			if (this.power !== 'ON' || this.lastTriggeredKey !== key) {
 				return;
 			}
-			if (played) {
+			if (played && !ttsFailed) {
 				this.audioState = 'playing_voice';
 				this.prefetchNextSegment();
 				return;
 			}
+			if (!ttsFailed) {
+				enterTtsFallback();
+			}
+			return;
 		}
 
 		if (this.power !== 'ON' || this.lastTriggeredKey !== key) {

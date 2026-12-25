@@ -105,8 +105,135 @@ export function clearMemoryCaches(): void {
 }
 
 export type CachedAudioStream =
-	| { kind: 'bytes'; bytes: Uint8Array }
-	| { kind: 'stream'; stream: ReadableStream<Uint8Array> };
+	| {
+			kind: 'bytes';
+			bytes: Uint8Array;
+			status?: 200 | 206;
+			contentLength?: number;
+			totalSize?: number;
+			contentRange?: string;
+	  }
+	| {
+			kind: 'stream';
+			stream: ReadableStream<Uint8Array>;
+			status?: 200 | 206;
+			contentLength?: number;
+			totalSize?: number;
+			contentRange?: string;
+	  }
+	| {
+			kind: 'range_not_satisfiable';
+			totalSize?: number;
+	  };
+
+const VALID_RANGE_RE = /^bytes=(\d+-\d*|-\d+)$/;
+const VALID_CONTENT_LENGTH_RE = /^\d+$/;
+const VALID_CONTENT_RANGE_RE = /^bytes (\d+)-(\d+)\/(\d+|\*)$/;
+
+export type ParsedByteRange =
+	| { ok: true; kind: 'range'; start: number; end: number | null; normalized: string }
+	| { ok: true; kind: 'suffix'; suffixLength: number; normalized: string }
+	| { ok: false; reason: 'malformed' | 'unsatisfiable' };
+
+/**
+ * Validates and parses a single HTTP Range header (`bytes=start-end`, `bytes=start-`, or `bytes=-suffix`).
+ * Multi-range and non-byte specs are rejected as malformed.
+ */
+export function parseByteRangeHeader(rawRange: string): ParsedByteRange {
+	const trimmed = rawRange.trim();
+	const match = VALID_RANGE_RE.exec(trimmed);
+	if (!match) {
+		return { ok: false, reason: 'malformed' };
+	}
+	const spec = match[1];
+	if (spec.startsWith('-')) {
+		const suffixLength = Number(spec.slice(1));
+		if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) {
+			return { ok: false, reason: 'unsatisfiable' };
+		}
+		return { ok: true, kind: 'suffix', suffixLength, normalized: `bytes=-${suffixLength}` };
+	}
+	const [startStr, endStr] = spec.split('-');
+	const start = Number(startStr);
+	if (!Number.isSafeInteger(start) || start < 0) {
+		return { ok: false, reason: 'malformed' };
+	}
+	if (!endStr) {
+		return { ok: true, kind: 'range', start, end: null, normalized: `bytes=${start}-` };
+	}
+	const end = Number(endStr);
+	if (!Number.isSafeInteger(end) || end < 0) {
+		return { ok: false, reason: 'malformed' };
+	}
+	if (start > end) {
+		return { ok: false, reason: 'unsatisfiable' };
+	}
+	return { ok: true, kind: 'range', start, end, normalized: `bytes=${start}-${end}` };
+}
+
+export type ByteSliceResult =
+	| { ok: true; bytes: Uint8Array; start: number; end: number; totalSize: number; contentRange: string }
+	| { ok: false; totalSize: number };
+
+/**
+ * Slices a Uint8Array using a validated ParsedByteRange (zero-copy via subarray).
+ */
+export function sliceBytesForRange(
+	bytes: Uint8Array,
+	parsed: Extract<ParsedByteRange, { ok: true }>
+): ByteSliceResult {
+	const totalSize = bytes.byteLength;
+	if (totalSize <= 0) {
+		return { ok: false, totalSize: 0 };
+	}
+	if (parsed.kind === 'suffix') {
+		const start = Math.max(0, totalSize - parsed.suffixLength);
+		const end = totalSize - 1;
+		return {
+			ok: true,
+			bytes: bytes.subarray(start, end + 1),
+			start,
+			end,
+			totalSize,
+			contentRange: `bytes ${start}-${end}/${totalSize}`
+		};
+	}
+	if (parsed.start >= totalSize) {
+		return { ok: false, totalSize };
+	}
+	const end = parsed.end === null ? totalSize - 1 : Math.min(parsed.end, totalSize - 1);
+	if (parsed.start > end) {
+		return { ok: false, totalSize };
+	}
+	return {
+		ok: true,
+		bytes: bytes.subarray(parsed.start, end + 1),
+		start: parsed.start,
+		end,
+		totalSize,
+		contentRange: `bytes ${parsed.start}-${end}/${totalSize}`
+	};
+}
+
+function parseContentLengthValue(value: string | null | undefined): number | undefined {
+	const trimmed = value?.trim();
+	if (!trimmed || !VALID_CONTENT_LENGTH_RE.test(trimmed)) return undefined;
+	const n = Number(trimmed);
+	return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+}
+
+function parseTotalSizeFromContentRange(contentRange: string): number | undefined {
+	const match = VALID_CONTENT_RANGE_RE.exec(contentRange);
+	if (!match || match[3] === '*') return undefined;
+	const n = Number(match[3]);
+	return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+}
+
+function isRangeNotSatisfiableError(err: unknown): boolean {
+	if (!err || typeof err !== 'object') return false;
+	const msg = err instanceof Error ? err.message : String(err);
+	return /\b416\b/.test(msg);
+}
 
 /** Last blob-store error message, for diagnostics (Hobby plan retains no runtime logs). */
 export let lastBlobError: string | null = null;
@@ -222,11 +349,38 @@ export async function getCachedAudio(key: string): Promise<Uint8Array | null> {
 	}
 }
 
-export async function getCachedAudioStream(key: string): Promise<CachedAudioStream | null> {
+export async function getCachedAudioStream(
+	key: string,
+	options?: { range?: string }
+): Promise<CachedAudioStream | null> {
 	assertSafeBlobKey(key);
+	const rawRange = options?.range?.trim();
+	let parsedRange: Extract<ParsedByteRange, { ok: true }> | null = null;
+	if (rawRange) {
+		const parsed = parseByteRangeHeader(rawRange);
+		if (!parsed.ok) {
+			return parsed.reason === 'unsatisfiable' ? { kind: 'range_not_satisfiable' } : null;
+		}
+		parsedRange = parsed;
+	}
+
 	const mem = memoryBinaryCache.get(key);
 	if (mem) {
-		return { kind: 'bytes', bytes: mem };
+		if (!parsedRange) {
+			return { kind: 'bytes', bytes: mem };
+		}
+		const sliced = sliceBytesForRange(mem, parsedRange);
+		if (!sliced.ok) {
+			return { kind: 'range_not_satisfiable', totalSize: sliced.totalSize };
+		}
+		return {
+			kind: 'bytes',
+			bytes: sliced.bytes,
+			status: 206,
+			contentLength: sliced.bytes.byteLength,
+			totalSize: sliced.totalSize,
+			contentRange: sliced.contentRange
+		};
 	}
 	const token = getBlobToken();
 	if (!token) return null;
@@ -235,11 +389,36 @@ export async function getCachedAudioStream(key: string): Promise<CachedAudioStre
 		const result = await get(key, {
 			access: 'private',
 			token,
-			abortSignal: AbortSignal.timeout(30000)
+			abortSignal: AbortSignal.timeout(30000),
+			...(parsedRange ? { headers: { Range: parsedRange.normalized } } : {})
 		});
 		if (!result || !result.stream) return null;
-		return { kind: 'stream', stream: result.stream };
+
+		const rawContentRange = result.headers?.get('content-range')?.trim();
+		const contentRange =
+			rawContentRange && VALID_CONTENT_RANGE_RE.test(rawContentRange) ? rawContentRange : undefined;
+
+		const blobSize =
+			typeof result.blob?.size === 'number' && Number.isSafeInteger(result.blob.size) && result.blob.size >= 0
+				? result.blob.size
+				: undefined;
+		const headerContentLength = parseContentLengthValue(result.headers?.get('content-length'));
+		const contentLength = headerContentLength ?? blobSize;
+		const totalSize = contentRange ? parseTotalSizeFromContentRange(contentRange) : contentLength;
+		const status: 200 | 206 = contentRange ? 206 : 200;
+
+		return {
+			kind: 'stream',
+			stream: result.stream,
+			status,
+			...(contentLength !== undefined ? { contentLength } : {}),
+			...(totalSize !== undefined ? { totalSize } : {}),
+			...(contentRange ? { contentRange } : {})
+		};
 	} catch (err) {
+		if (parsedRange && isRangeNotSatisfiableError(err)) {
+			return { kind: 'range_not_satisfiable' };
+		}
 		lastBlobError = err instanceof Error ? err.message : String(err);
 		return null;
 	}
