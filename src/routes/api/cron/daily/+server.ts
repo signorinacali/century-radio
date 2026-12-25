@@ -54,7 +54,11 @@ export const GET: RequestHandler = async ({ request, url }) => {
 	// invocation window instead of being starved behind TTS prewarming.
 	// allSettled ensures one slow cold day does not fail the whole run.
 	const generated = await Promise.allSettled(
-		dates.flatMap((date) => stations.map((station) => getOrCreateBroadcastDay(date, station)))
+		dates.flatMap((date) =>
+			stations.map((station) =>
+				getOrCreateBroadcastDay(date, station, { deadlineAt: invocationDeadlineAt })
+			)
+		)
 	);
 	const prewarmed = generated.map((r, i) => {
 		const date = dates[Math.floor(i / stations.length)];

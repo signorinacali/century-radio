@@ -145,6 +145,11 @@ describe('GET /api/cron/daily authentication', () => {
 		expect(body.ttsDetail).toBeUndefined();
 		expect(mockPrewarmTtsForStations).toHaveBeenCalledTimes(1);
 		expect(mockGetOrCreateBroadcastDay).toHaveBeenCalledTimes(6);
+		const sharedDeadlines = new Set(
+			mockGetOrCreateBroadcastDay.mock.calls.map((call) => call[2]?.deadlineAt)
+		);
+		expect(sharedDeadlines.size).toBe(1);
+		expect(typeof [...sharedDeadlines][0]).toBe('number');
 	});
 
 	it('supports multi-byte UTF-8 secrets and preserves ?debug output for authenticated callers', async () => {

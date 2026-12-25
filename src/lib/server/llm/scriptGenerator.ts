@@ -851,13 +851,43 @@ export function parseLlmBroadcastJson(rawText: string): GeneratedSegmentPayload[
 	}
 }
 
+const DEFAULT_LLM_BUDGET_MS = 45000;
+const DEFAULT_DEEPSEEK_TIMEOUT_MS = 50000;
+const DEFAULT_GEMINI_TIMEOUT_MS = 45000;
+const DEADLINE_SAFETY_MARGIN_MS = 3000;
+const MIN_PROVIDER_TIMEOUT_MS = 4000;
+const PRIMARY_PROVIDER_SHARE = 0.55;
+const PRIMARY_PROVIDER_MAX_MS = 22000;
+
+export type GeminiInteractionCreate = (
+	params: {
+		model: string;
+		input: string;
+		store: boolean;
+		response_format: {
+			type: 'text';
+			mime_type: 'application/json';
+			schema: Record<string, unknown>;
+		};
+	},
+	options?: { timeout_ms?: number }
+) => Promise<{ output_text?: string | null }>;
+
+export interface GenerateBroadcastDayOptions {
+	deadlineAt?: number;
+	fetchImpl?: typeof fetch;
+	geminiCreateInteraction?: GeminiInteractionCreate;
+}
+
 export async function requestDeepseekBroadcastJson(
 	systemPrompt: string,
 	userPrompt: string,
 	apiKey: string,
 	model = 'deepseek-flash',
-	fetchImpl: typeof fetch = fetch
+	fetchImpl: typeof fetch = fetch,
+	timeoutMs = DEFAULT_DEEPSEEK_TIMEOUT_MS
 ): Promise<string> {
+	const effectiveTimeoutMs = Math.max(1, Math.floor(timeoutMs));
 	const res = await fetchImpl('https://api.deepseek.com/v1/chat/completions', {
 		method: 'POST',
 		headers: {
@@ -875,7 +905,7 @@ export async function requestDeepseekBroadcastJson(
 			temperature: 0.7,
 			max_tokens: 8192
 		}),
-		signal: AbortSignal.timeout(50000)
+		signal: AbortSignal.timeout(effectiveTimeoutMs)
 	});
 
 	if (!res.ok) {
@@ -893,22 +923,28 @@ export async function requestDeepseekBroadcastJson(
 	return content;
 }
 
-async function requestGeminiBroadcastJson(
+export async function requestGeminiBroadcastJson(
 	prompt: string,
 	schema: Record<string, unknown>,
-	apiKey: string
+	apiKey: string,
+	timeoutMs = DEFAULT_GEMINI_TIMEOUT_MS,
+	createInteraction?: GeminiInteractionCreate
 ): Promise<string> {
-	const ai = new GoogleGenAI({ apiKey });
-	const interaction = await ai.interactions.create({
+	const effectiveTimeoutMs = Math.max(1, Math.floor(timeoutMs));
+	const params = {
 		model: 'gemini-3.8-flash',
 		input: prompt,
 		store: false,
 		response_format: {
-			type: 'text',
-			mime_type: 'application/json',
+			type: 'text' as const,
+			mime_type: 'application/json' as const,
 			schema
 		}
-	});
+	};
+	const requestOptions = { timeout_ms: effectiveTimeoutMs };
+	const interaction = createInteraction
+		? await createInteraction(params, requestOptions)
+		: await new GoogleGenAI({ apiKey }).interactions.create(params, requestOptions);
 	const rawText = interaction.output_text?.trim();
 	if (!rawText) {
 		throw new Error('Gemini API returned empty output_text');
@@ -1024,8 +1060,10 @@ function materializeGeneratedBroadcast(
 export async function generateBroadcastDay(
 	isoDate: string,
 	facts: IngestedFact[],
-	stationId: StationId = 'wcrn'
+	stationId: StationId = 'wcrn',
+	options?: GenerateBroadcastDayOptions
 ): Promise<BroadcastDay> {
+	const deadlineAt = options?.deadlineAt ?? Date.now() + DEFAULT_LLM_BUDGET_MS;
 	const primaryPref = env.LLM_PRIMARY_PROVIDER || process.env.LLM_PRIMARY_PROVIDER;
 	const deepseekKey = env.DEEPSEEK_API_KEY?.trim() || process.env.DEEPSEEK_API_KEY?.trim();
 	const deepseekModel =
@@ -1128,14 +1166,37 @@ ${factsSummary}`;
 		required: ['segments']
 	};
 
-	for (const provider of resolveProviderOrder(primaryPref)) {
+	const configuredProviders = resolveProviderOrder(primaryPref).filter((provider) =>
+		provider === 'deepseek' ? Boolean(deepseekKey) : Boolean(geminiKey)
+	);
+
+	for (let i = 0; i < configuredProviders.length; i++) {
+		const provider = configuredProviders[i];
+		const usableRemainingMs = deadlineAt - Date.now() - DEADLINE_SAFETY_MARGIN_MS;
+		if (usableRemainingMs < MIN_PROVIDER_TIMEOUT_MS) {
+			break;
+		}
+
+		const hasFallback = i < configuredProviders.length - 1;
+		const providerTimeoutMs = hasFallback
+			? Math.min(
+					usableRemainingMs,
+					Math.max(
+						MIN_PROVIDER_TIMEOUT_MS,
+						Math.min(Math.floor(usableRemainingMs * PRIMARY_PROVIDER_SHARE), PRIMARY_PROVIDER_MAX_MS)
+					)
+				)
+			: usableRemainingMs;
+
 		if (provider === 'deepseek' && deepseekKey) {
 			try {
 				const rawText = await requestDeepseekBroadcastJson(
 					systemPrompt,
 					userPrompt,
 					deepseekKey,
-					deepseekModel
+					deepseekModel,
+					options?.fetchImpl ?? fetch,
+					providerTimeoutMs
 				);
 				const parsed = parseLlmBroadcastJson(rawText);
 				if (parsed) {
@@ -1149,7 +1210,9 @@ ${factsSummary}`;
 				const rawText = await requestGeminiBroadcastJson(
 					`${systemPrompt}\n\n${userPrompt}`,
 					broadcastJsonSchema,
-					geminiKey
+					geminiKey,
+					providerTimeoutMs,
+					options?.geminiCreateInteraction
 				);
 				const parsed = parseLlmBroadcastJson(rawText);
 				if (parsed) {

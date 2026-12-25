@@ -35,9 +35,16 @@ export function buildBroadcastCacheKey(isoDate: string, stationId: StationId = '
 	return `broadcasts/${normalizeStationId(stationId)}/${isoDate}.v3.json`;
 }
 
+const DEFAULT_BROADCAST_BUDGET_MS = 48000;
+
+export interface GetOrCreateBroadcastOptions {
+	deadlineAt?: number;
+}
+
 export async function getOrCreateBroadcastDay(
 	isoDate: string,
-	stationId: StationId = 'wcrn'
+	stationId: StationId = 'wcrn',
+	options?: GetOrCreateBroadcastOptions
 ): Promise<BroadcastDay> {
 	const station = normalizeStationId(stationId);
 	const cacheKey = buildBroadcastCacheKey(isoDate, station);
@@ -51,9 +58,11 @@ export async function getOrCreateBroadcastDay(
 		return existing;
 	}
 
+	const deadlineAt = options?.deadlineAt ?? Date.now() + DEFAULT_BROADCAST_BUDGET_MS;
+
 	const job = (async () => {
 		const facts = await ingestHistoricalFacts(isoDate);
-		const broadcast = await generateBroadcastDay(isoDate, facts, station);
+		const broadcast = await generateBroadcastDay(isoDate, facts, station, { deadlineAt });
 		await setCachedJson(cacheKey, broadcast);
 		return broadcast;
 	})().finally(() => {
