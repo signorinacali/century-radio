@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isValidIsoDate, normalizeStationId } from '../src/lib/server/broadcastService';
 import { LANDMARK_DATES } from '../src/lib/utils/formatters';
 import { ingestHistoricalFacts, offsetIsoDate } from '../src/lib/server/history/ingest';
@@ -8,9 +8,12 @@ import { parseMonthChronicleWikitext } from '../src/lib/server/history/wikiChron
 import { extractMatchingItems } from '../src/lib/server/history/wikimedia';
 import {
 	buildDeterministicBroadcast,
+	generateBroadcastDay,
 	parseLlmBroadcastJson,
 	requestDeepseekBroadcastJson,
-	resolveProviderOrder
+	requestGeminiBroadcastJson,
+	resolveProviderOrder,
+	type GeminiInteractionCreate
 } from '../src/lib/server/llm/scriptGenerator';
 import {
 	getVoiceForSegment,
@@ -374,5 +377,253 @@ describe('Phase 2 server helpers', () => {
 		expect(body.thinking).toEqual({ type: 'disabled' });
 		expect(body.response_format).toEqual({ type: 'json_object' });
 		expect(JSON.parse(result)).toEqual({ segments: [] });
+	});
+});
+
+describe('LLM shared deadline budget and fallback timeouts', () => {
+	const originalEnv = {
+		DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY,
+		GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+		LLM_PRIMARY_PROVIDER: process.env.LLM_PRIMARY_PROVIDER
+	};
+
+	const sampleFacts = [
+		{
+			kind: 'event' as const,
+			year: 1926,
+			date: '1926-07-19',
+			text: 'New airmail beacon lights along the transcontinental night route.',
+			source: {
+				provider: 'wikipedia' as const,
+				title: 'Wikipedia On This Day',
+				url: 'https://en.wikipedia.org/wiki/July_19',
+				originalDate: '1926-07-19'
+			}
+		}
+	];
+
+	function buildValidLlmPayloadJson(): string {
+		const segments = Array.from({ length: 12 }, (_, idx) => ({
+			type: idx === 0 ? 'STATION_ID' : 'NEWS_BULLETIN',
+			title: `Live Bulletin ${idx + 1}`,
+			scriptText: `Paragraph one for segment ${idx + 1}.\n\nParagraph two with period detail.`,
+			durationSec: 60,
+			moodTags: ['urgent'],
+			topicTags: ['politics']
+		}));
+		return JSON.stringify({ segments });
+	}
+
+	function stubAbortSignalTimeoutWithFakeTimers() {
+		return vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+			const controller = new AbortController();
+			setTimeout(() => {
+				controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+			}, ms);
+			return controller.signal;
+		});
+	}
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+		vi.useRealTimers();
+		if (originalEnv.DEEPSEEK_API_KEY === undefined) delete process.env.DEEPSEEK_API_KEY;
+		else process.env.DEEPSEEK_API_KEY = originalEnv.DEEPSEEK_API_KEY;
+		if (originalEnv.GEMINI_API_KEY === undefined) delete process.env.GEMINI_API_KEY;
+		else process.env.GEMINI_API_KEY = originalEnv.GEMINI_API_KEY;
+		if (originalEnv.LLM_PRIMARY_PROVIDER === undefined) delete process.env.LLM_PRIMARY_PROVIDER;
+		else process.env.LLM_PRIMARY_PROVIDER = originalEnv.LLM_PRIMARY_PROVIDER;
+	});
+
+	it('forwards custom timeoutMs to AbortSignal.timeout in requestDeepseekBroadcastJson', async () => {
+		const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
+		let capturedSignal: AbortSignal | null | undefined;
+
+		const mockFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+			capturedSignal = init?.signal;
+			return new Response(
+				JSON.stringify({
+					choices: [{ message: { content: JSON.stringify({ segments: [] }) } }]
+				}),
+				{ status: 200, headers: { 'Content-Type': 'application/json' } }
+			);
+		}) as typeof fetch;
+
+		await requestDeepseekBroadcastJson(
+			'System prompt',
+			'User prompt',
+			'ds-test-key',
+			'deepseek-flash',
+			mockFetch,
+			12345
+		);
+
+		expect(timeoutSpy).toHaveBeenCalledWith(12345);
+		expect(capturedSignal).toBeDefined();
+	});
+
+	it('forwards custom timeout_ms in RequestOptions for requestGeminiBroadcastJson', async () => {
+		let capturedParams: Parameters<GeminiInteractionCreate>[0] | undefined;
+		let capturedOptions: Parameters<GeminiInteractionCreate>[1] | undefined;
+
+		const mockCreate: GeminiInteractionCreate = async (params, options) => {
+			capturedParams = params;
+			capturedOptions = options;
+			return { output_text: JSON.stringify({ segments: [] }) };
+		};
+
+		const result = await requestGeminiBroadcastJson(
+			'Combined prompt',
+			{ type: 'object' },
+			'gemini-test-key',
+			15432,
+			mockCreate
+		);
+
+		expect(capturedParams?.model).toBe('gemini-3.8-flash');
+		expect(capturedParams?.store).toBe(false);
+		expect(capturedOptions).toEqual({ timeout_ms: 15432 });
+		expect(JSON.parse(result)).toEqual({ segments: [] });
+	});
+
+	it('caps primary provider timeout and falls back to secondary provider within shared deadline', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-07-19T12:00:00.000Z'));
+		process.env.DEEPSEEK_API_KEY = 'ds-key';
+		process.env.GEMINI_API_KEY = 'gemini-key';
+		delete process.env.LLM_PRIMARY_PROVIDER;
+
+		const timeoutSpy = stubAbortSignalTimeoutWithFakeTimers();
+		let geminiTimeoutMs: number | undefined;
+
+		// Primary provider (DeepSeek) stalls until its AbortSignal fires
+		const stallingFetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+			new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+			})) as typeof fetch;
+
+		// Secondary provider (Gemini) succeeds in 3000ms within remaining budget
+		const fastGemini: GeminiInteractionCreate = async (_params, options) => {
+			geminiTimeoutMs = options?.timeout_ms;
+			await new Promise((resolve) => setTimeout(resolve, 3000));
+			return { output_text: buildValidLlmPayloadJson() };
+		};
+
+		const start = Date.now();
+		const deadlineAt = start + 45000;
+		const pending = generateBroadcastDay('1926-07-19', sampleFacts, 'wcrn', {
+			deadlineAt,
+			fetchImpl: stallingFetch,
+			geminiCreateInteraction: fastGemini
+		});
+
+		await vi.advanceTimersByTimeAsync(25000);
+		const broadcast = await pending;
+		const elapsedMs = Date.now() - start;
+
+		// Primary gets capped at 22000ms (min(floor(42000 * 0.55), 22000))
+		expect(timeoutSpy).toHaveBeenCalledWith(22000);
+		// Secondary gets remaining usable budget: 45000 - 22000 - 3000 = 20000ms
+		expect(geminiTimeoutMs).toBe(20000);
+		expect(broadcast.generatedBy).toBe('gemini-3.8-flash');
+		expect(elapsedMs).toBe(25000);
+		expect(elapsedMs).toBeLessThan(55000);
+	});
+
+	it('grants a single configured provider the full remaining usable budget without splitting', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-07-19T12:00:00.000Z'));
+		delete process.env.DEEPSEEK_API_KEY;
+		process.env.GEMINI_API_KEY = 'gemini-only-key';
+		delete process.env.LLM_PRIMARY_PROVIDER;
+
+		let geminiTimeoutMs: number | undefined;
+		const singleGemini: GeminiInteractionCreate = async (_params, options) => {
+			geminiTimeoutMs = options?.timeout_ms;
+			return { output_text: buildValidLlmPayloadJson() };
+		};
+
+		const deadlineAt = Date.now() + 45000;
+		const broadcast = await generateBroadcastDay('1926-07-19', sampleFacts, 'wcrn', {
+			deadlineAt,
+			geminiCreateInteraction: singleGemini
+		});
+
+		// Full budget minus 3000ms safety margin = 42000ms
+		expect(geminiTimeoutMs).toBe(42000);
+		expect(broadcast.generatedBy).toBe('gemini-3.8-flash');
+	});
+
+	it('falls back immediately to buildDeterministicBroadcast when deadlineAt is expired or below minimum threshold', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-07-19T12:00:00.000Z'));
+		process.env.DEEPSEEK_API_KEY = 'ds-key';
+		process.env.GEMINI_API_KEY = 'gemini-key';
+
+		const mockFetch = vi.fn() as unknown as typeof fetch;
+		const mockGemini = vi.fn<GeminiInteractionCreate>();
+
+		// Expired deadline
+		const expiredBroadcast = await generateBroadcastDay('1926-07-19', sampleFacts, 'wcrn', {
+			deadlineAt: Date.now() - 500,
+			fetchImpl: mockFetch,
+			geminiCreateInteraction: mockGemini
+		});
+		expect(expiredBroadcast.generatedBy).toBe('deterministic');
+
+		// Remaining usable time (6500 - 3000 = 3500ms) is below 4000ms minimum threshold
+		const insufficientBroadcast = await generateBroadcastDay('1926-07-19', sampleFacts, 'wcrn', {
+			deadlineAt: Date.now() + 6500,
+			fetchImpl: mockFetch,
+			geminiCreateInteraction: mockGemini
+		});
+		expect(insufficientBroadcast.generatedBy).toBe('deterministic');
+		expect(mockFetch).not.toHaveBeenCalled();
+		expect(mockGemini).not.toHaveBeenCalled();
+	});
+
+	it('bounds worst-case sequential fallback waterfall latency strictly under 55000ms', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-07-19T12:00:00.000Z'));
+		process.env.DEEPSEEK_API_KEY = 'ds-key';
+		process.env.GEMINI_API_KEY = 'gemini-key';
+		delete process.env.LLM_PRIMARY_PROVIDER;
+
+		const timeoutSpy = stubAbortSignalTimeoutWithFakeTimers();
+		let geminiTimeoutMs: number | undefined;
+
+		// Both providers stall until their respective timeouts expire
+		const stallingFetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+			new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+			})) as typeof fetch;
+
+		const stallingGemini: GeminiInteractionCreate = (_params, options) => {
+			geminiTimeoutMs = options?.timeout_ms;
+			return new Promise((_resolve, reject) => {
+				setTimeout(() => reject(new Error('Gemini timeout')), options?.timeout_ms ?? 60000);
+			});
+		};
+
+		const start = Date.now();
+		let finishedAt = 0;
+		const pending = generateBroadcastDay('1926-07-19', sampleFacts, 'wcrn', {
+			fetchImpl: stallingFetch,
+			geminiCreateInteraction: stallingGemini
+		}).then((result) => {
+			finishedAt = Date.now();
+			return result;
+		});
+
+		await vi.advanceTimersByTimeAsync(45000);
+		const broadcast = await pending;
+		const elapsedMs = finishedAt - start;
+
+		expect(timeoutSpy).toHaveBeenCalledWith(22000);
+		expect(geminiTimeoutMs).toBe(20000);
+		expect(broadcast.generatedBy).toBe('deterministic');
+		// Worst-case waterfall completes in 42000ms (under 55000ms budget vs prior 70000-95000ms+)
+		expect(elapsedMs).toBe(42000);
+		expect(elapsedMs).toBeLessThan(55000);
 	});
 });
