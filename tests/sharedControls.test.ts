@@ -7,8 +7,10 @@ import { radio } from '$lib/state/radioStore.svelte';
 describe('Shared receiver control components across skins', () => {
 	afterEach(() => {
 		radio.isMuted = false;
+		radio.volume = 0.8;
 		radio.power = 'OFF';
 		radio.warmupProgress = 0;
+		radio.setFrequency(710, true);
 	});
 
 	it('renders standardized ARIA attributes and unique IDs in BraunLabSkin', () => {
@@ -56,5 +58,28 @@ describe('Shared receiver control components across skins', () => {
 
 		expect(labHtml).toContain('rgba(216,174,86,0.2)');
 		expect(deskHtml).toContain('rgba(217,155,102,0.15)');
+	});
+
+	it('sets human-readable aria-valuetext on volume and tuning sliders in both skins', () => {
+		radio.isMuted = false;
+		radio.volume = 0.8;
+		radio.setFrequency(710, true);
+
+		const labLocked = render(BraunLabSkin).body;
+		const deskLocked = render(BroadcasterDeskSkin).body;
+		expect(labLocked).toContain('aria-valuetext="80 percent"');
+		expect(deskLocked).toContain('aria-valuetext="80 percent"');
+		expect(labLocked).toContain('aria-valuetext="710 kilohertz, WCRN-AM"');
+		expect(deskLocked).toContain('aria-valuetext="710 kilohertz, WCRN-AM"');
+
+		radio.isMuted = true;
+		radio.setFrequency(1100, true);
+
+		const labStaticMuted = render(BraunLabSkin).body;
+		const deskStaticMuted = render(BroadcasterDeskSkin).body;
+		expect(labStaticMuted).toContain('aria-valuetext="Muted, 0 percent"');
+		expect(deskStaticMuted).toContain('aria-valuetext="Muted, 0 percent"');
+		expect(labStaticMuted).toContain('aria-valuetext="1100 kilohertz"');
+		expect(deskStaticMuted).toContain('aria-valuetext="1100 kilohertz"');
 	});
 });

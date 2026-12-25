@@ -8,6 +8,21 @@ export function formatClockSec(totalSec: number): string {
 	return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+export function formatVolumeValueText(volume: number, isMuted = false): string {
+	if (isMuted) return 'Muted, 0 percent';
+	const clamped = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 0;
+	return `${Math.round(clamped * 100)} percent`;
+}
+
+export function formatFrequencyValueText(
+	frequencyKHz: number,
+	stationCallsign?: string | null
+): string {
+	const rounded = Math.round(frequencyKHz);
+	const callsign = stationCallsign?.trim();
+	return callsign ? `${rounded} kilohertz, ${callsign}` : `${rounded} kilohertz`;
+}
+
 export function formatAudioStatusLabel(
 	power: PowerState,
 	audioState: AudioPlaybackState,
