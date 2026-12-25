@@ -1,5 +1,6 @@
 import { env } from '$env/dynamic/private';
 import { BlobNotFoundError, get, head, list, put } from '@vercel/blob';
+import { waitUntil } from '@vercel/functions';
 
 interface LruEntry<V> {
 	value: V;
@@ -108,10 +109,80 @@ export type CachedAudioStream =
 	| { kind: 'bytes'; bytes: Uint8Array }
 	| { kind: 'stream'; stream: ReadableStream<Uint8Array> };
 
+export const BLOB_PUT_TIMEOUT_MS = 15000;
+
 /** Last blob-store error message, for diagnostics (Hobby plan retains no runtime logs). */
 export let lastBlobError: string | null = null;
 export function getLastBlobError(): string | null {
 	return lastBlobError;
+}
+
+const pendingBlobWrites = new Set<Promise<void>>();
+
+/**
+ * Schedules a remote Vercel Blob write off the live response path, registers it
+ * with Vercel's `waitUntil` lifecycle hook (with safe fallback outside Vercel),
+ * and records any rejection in `lastBlobError` without unhandled rejections.
+ */
+function scheduleBlobWrite(operation: () => Promise<unknown>): void {
+	let rawPromise: Promise<unknown>;
+	try {
+		rawPromise = Promise.resolve(operation());
+	} catch (err) {
+		lastBlobError = err instanceof Error ? err.message : String(err);
+		return;
+	}
+
+	const tracked: Promise<void> = rawPromise
+		.then(
+			() => undefined,
+			(err) => {
+				lastBlobError = err instanceof Error ? err.message : String(err);
+				// Non-fatal: in-memory cache still holds the payload for this instance
+			}
+		)
+		.finally(() => {
+			pendingBlobWrites.delete(tracked);
+		});
+
+	pendingBlobWrites.add(tracked);
+	try {
+		waitUntil(tracked);
+	} catch {
+		// Safe fallback when no Vercel request context exists (local dev / Vitest)
+	}
+}
+
+/**
+ * Waits for all currently tracked background Blob uploads to settle.
+ * Accepts an optional `timeoutMs` budget so cron handlers can bound flushing
+ * against their remaining invocation deadline.
+ */
+export async function flushPendingBlobWrites(timeoutMs?: number): Promise<void> {
+	if (pendingBlobWrites.size === 0) return;
+	if (timeoutMs !== undefined && timeoutMs <= 0) return;
+
+	if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) {
+		while (pendingBlobWrites.size > 0) {
+			await Promise.allSettled(Array.from(pendingBlobWrites));
+		}
+		return;
+	}
+
+	const allSettled = Promise.allSettled(Array.from(pendingBlobWrites)).then(() => undefined);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		await Promise.race([
+			allSettled,
+			new Promise<void>((resolve) => {
+				timer = setTimeout(resolve, timeoutMs);
+			})
+		]);
+	} finally {
+		if (timer !== undefined) {
+			clearTimeout(timer);
+		}
+	}
 }
 
 function getBlobToken(): string | undefined {
@@ -184,18 +255,16 @@ export async function setCachedJson<T>(key: string, value: T): Promise<void> {
 	const token = getBlobToken();
 	if (!token) return;
 
-	try {
-		await put(key, text, {
+	scheduleBlobWrite(() =>
+		put(key, text, {
 			access: 'private',
 			contentType: 'application/json',
 			addRandomSuffix: false,
 			allowOverwrite: true,
-			token
-		});
-	} catch (err) {
-		lastBlobError = err instanceof Error ? err.message : String(err);
-		// Non-fatal: in-memory cache still holds the payload for this instance
-	}
+			token,
+			abortSignal: AbortSignal.timeout(BLOB_PUT_TIMEOUT_MS)
+		})
+	);
 }
 
 export async function getCachedAudio(key: string): Promise<Uint8Array | null> {
@@ -303,16 +372,14 @@ export async function setCachedAudio(key: string, bytes: Uint8Array, contentType
 	const token = getBlobToken();
 	if (!token) return;
 
-	try {
-		await put(key, toZeroCopyBuffer(bytes), {
+	scheduleBlobWrite(() =>
+		put(key, toZeroCopyBuffer(bytes), {
 			access: 'private',
 			contentType,
 			addRandomSuffix: false,
 			allowOverwrite: true,
-			token
-		});
-	} catch (err) {
-		lastBlobError = err instanceof Error ? err.message : String(err);
-		// Non-fatal
-	}
+			token,
+			abortSignal: AbortSignal.timeout(BLOB_PUT_TIMEOUT_MS)
+		})
+	);
 }

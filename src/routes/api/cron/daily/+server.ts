@@ -4,7 +4,7 @@ import type { Config } from '@sveltejs/adapter-vercel';
 import { json } from '@sveltejs/kit';
 import { computeCenturyDate } from '$lib/data/sampleBroadcast';
 import { getOrCreateBroadcastDay } from '$lib/server/broadcastService';
-import { getLastBlobError } from '$lib/server/cache/blobCache';
+import { flushPendingBlobWrites, getLastBlobError } from '$lib/server/cache/blobCache';
 import { prewarmTtsForStations } from '$lib/server/tts/prewarm';
 import type { StationId } from '$lib/types/broadcast';
 import type { RequestHandler } from './$types';
@@ -68,6 +68,8 @@ export const GET: RequestHandler = async ({ request, url }) => {
 	const ttsResults = skippedPrewarm
 		? {}
 		: await prewarmTtsForStations(dates, stations, remainingBudgetMs);
+	const flushBudgetMs = Math.max(0, invocationDeadlineAt - Date.now());
+	await flushPendingBlobWrites(flushBudgetMs);
 	const blobErrorAfterPrewarm = getLastBlobError();
 
 	const ttsSummary = {
