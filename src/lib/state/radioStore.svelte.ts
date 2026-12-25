@@ -266,14 +266,34 @@ class RadioStore {
 				this.isLoadingBroadcast = false;
 				if (this.power === 'ON' && stationId === this.activeBroadcastStation) {
 					void this.triggerCurrentModeAudio(this.liveMode ? this.segmentElapsedSec : 0);
+				} else if (
+					this.power === 'WARMING_UP' &&
+					stationId === this.activeBroadcastStation &&
+					this.isSignalLocked &&
+					this.signalLock.nearestStation?.programMode === 'broadcast'
+				) {
+					this.prefetchCurrentSegment();
 				}
 			}
 		}
 	}
 
+	private getKfoxKey(targetDate: string): string {
+		const year = Number(targetDate.slice(0, 4)) || 1926;
+		return `${year}:${targetDate}`;
+	}
+
+	private needsKfoxLoad(targetDate: string): boolean {
+		const expectedKey = this.getKfoxKey(targetDate);
+		return (
+			this.kfoxPlaylist.length === 0 ||
+			(this.loadedKfoxKey !== null && this.loadedKfoxKey !== expectedKey)
+		);
+	}
+
 	async loadKfoxStream(targetDate: string, force = false): Promise<void> {
 		const year = Number(targetDate.slice(0, 4)) || 1926;
-		const key = `${year}:${targetDate}`;
+		const key = this.getKfoxKey(targetDate);
 		if (!force && this.loadedKfoxKey === key && this.kfoxPlaylist.length > 0) return;
 
 		this.kfoxFetchController?.abort();
@@ -374,12 +394,23 @@ class RadioStore {
 			const targetDate = this.targetCenturyDate;
 			if (this.loadedDates[this.activeBroadcastStation] !== targetDate) {
 				void this.loadBroadcastForDate(targetDate, this.activeBroadcastStation);
-			} else if (this.liveMode) {
-				const pos = this.computeLivePosition(this.broadcastDay);
-				this.stationSegmentIndices[this.activeBroadcastStation] = pos.index;
-				this.setSegmentElapsed(pos.offsetSec);
+			} else {
+				if (this.liveMode) {
+					const pos = this.computeLivePosition(this.broadcastDay);
+					this.stationSegmentIndices[this.activeBroadcastStation] = pos.index;
+					this.setSegmentElapsed(pos.offsetSec);
+				}
+				if (this.isSignalLocked && this.signalLock.nearestStation?.programMode === 'broadcast') {
+					this.prefetchCurrentSegment();
+				}
 			}
-			void this.loadKfoxStream(targetDate);
+			if (
+				this.isSignalLocked &&
+				this.signalLock.nearestStation?.programMode === 'music_78' &&
+				!this.kfoxLoading
+			) {
+				void this.loadKfoxStream(targetDate);
+			}
 
 			const start = performance.now();
 			const duration = 2400;
@@ -545,7 +576,13 @@ class RadioStore {
 		this.stationSegmentIndices.wgn = 0;
 		this.stationSegmentIndices['2lo'] = 0;
 		this.loadedDates = { wcrn: null, wgn: null, '2lo': null };
+		this.kfoxFetchController?.abort();
+		this.kfoxFetchController = null;
+		this.kfoxFetchSeq++;
+		this.kfoxLoading = false;
 		this.loadedKfoxKey = null;
+		this.kfoxPlaylist = [];
+		this.kfoxIndex = 0;
 		this.kfoxError = null;
 		this.kfoxStreamError = null;
 		this.kfoxConsecutiveErrors = 0;
@@ -558,7 +595,9 @@ class RadioStore {
 		this.audio.stopCurrentAudio();
 		this.stopSpeech();
 		void this.loadBroadcastForDate(targetDate, this.activeBroadcastStation);
-		void this.loadKfoxStream(targetDate);
+		if (this.isSignalLocked && this.signalLock.nearestStation?.programMode === 'music_78') {
+			void this.loadKfoxStream(targetDate);
+		}
 	}
 
 	syncToLive(): void {
@@ -714,6 +753,13 @@ class RadioStore {
 			this.updateChronometer();
 		}
 
+		if (nextStation?.programMode === 'music_78' && this.power !== 'OFF') {
+			const targetDate = this.targetCenturyDate;
+			if (this.needsKfoxLoad(targetDate) && !this.kfoxLoading) {
+				void this.loadKfoxStream(targetDate);
+			}
+		}
+
 		// Update active broadcast station when tuning between WCRN (710), 2LO (830), and WGN (870)
 		if (nextStation?.programMode === 'broadcast') {
 			const mapped = this.getStationIdFromLock(this.signalLock);
@@ -725,10 +771,15 @@ class RadioStore {
 				const targetDate = this.targetCenturyDate;
 				if (this.loadedDates[mapped] !== targetDate) {
 					void this.loadBroadcastForDate(targetDate, mapped);
-				} else if (this.liveMode) {
-					const pos = this.computeLivePosition(this.broadcastDay);
-					this.stationSegmentIndices[mapped] = pos.index;
-					this.setSegmentElapsed(pos.offsetSec);
+				} else {
+					if (this.liveMode) {
+						const pos = this.computeLivePosition(this.broadcastDay);
+						this.stationSegmentIndices[mapped] = pos.index;
+						this.setSegmentElapsed(pos.offsetSec);
+					}
+					if (this.power === 'WARMING_UP') {
+						this.prefetchCurrentSegment();
+					}
 				}
 			}
 		}
@@ -878,13 +929,25 @@ class RadioStore {
 		void this.triggerCurrentModeAudio(0);
 	}
 
+	private getSegmentInitialTtsUrl(seg: BroadcastSegment | undefined): string | null {
+		if (!seg) return null;
+		const warmUrl = seg.introAudioUrl || (seg.audio.sourceType === 'tts_blob' ? seg.audio.url : null);
+		return warmUrl && warmUrl.startsWith('/api/tts') ? warmUrl : null;
+	}
+
+	private prefetchCurrentSegment(): void {
+		const warmUrl = this.getSegmentInitialTtsUrl(this.currentSegment);
+		if (warmUrl) {
+			void this.audio.prefetchAudioUrl(warmUrl);
+		}
+	}
+
 	private prefetchNextSegment(): void {
 		const list = this.broadcastDay.segments;
 		if (list.length <= 1) return;
 		const nextSeg = list[(this.currentSegmentIndex + 1) % list.length];
-		if (!nextSeg) return;
-		const warmUrl = nextSeg.introAudioUrl || (nextSeg.audio.sourceType === 'tts_blob' ? nextSeg.audio.url : null);
-		if (warmUrl && warmUrl.startsWith('/api/tts')) {
+		const warmUrl = this.getSegmentInitialTtsUrl(nextSeg);
+		if (warmUrl) {
 			void this.audio.prefetchAudioUrl(warmUrl);
 		}
 	}
@@ -892,9 +955,10 @@ class RadioStore {
 	private async triggerKfoxTrack(startOffsetSec = 0): Promise<void> {
 		if (this.power !== 'ON') return;
 		this.isPaused = false;
-		if (this.kfoxPlaylist.length === 0) {
+		const targetDate = this.targetCenturyDate;
+		if (this.needsKfoxLoad(targetDate)) {
 			if (!this.kfoxLoading && !this.kfoxError) {
-				await this.loadKfoxStream(this.targetCenturyDate);
+				await this.loadKfoxStream(targetDate);
 			}
 			return;
 		}
@@ -1106,6 +1170,7 @@ class RadioStore {
 				}
 				if (playedIntro) {
 					this.audioState = 'playing_intro';
+					this.audio.preloadStreamUrl(seg.audio.url);
 					return;
 				}
 			}
