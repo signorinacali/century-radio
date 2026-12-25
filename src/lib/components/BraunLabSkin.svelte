@@ -12,6 +12,8 @@
 	import AnalogVuMeter from './AnalogVuMeter.svelte';
 	import LiveConsolePanel from './LiveConsolePanel.svelte';
 	import PhosphorOscilloscope from './PhosphorOscilloscope.svelte';
+	import ScrollRegion from './ScrollRegion.svelte';
+	import SectionHeading from './SectionHeading.svelte';
 	import ExternalLinkIcon from './controls/ExternalLinkIcon.svelte';
 	import HistoricalDateControl from './controls/HistoricalDateControl.svelte';
 	import PowerWarmupControl from './controls/PowerWarmupControl.svelte';
@@ -92,9 +94,9 @@
 					Model CR-26 · {radio.activeStationMeta.callsign} · {radio.activeStationMeta.location}
 				</span>
 			</div>
-			<h2 class="font-editorial mt-1.5 text-3xl font-semibold tracking-tight">
+			<SectionHeading level={2} class="font-editorial mt-1.5 text-3xl font-semibold tracking-tight">
 				{formatCenturyDateLong(radio.broadcastDay.id)}
-			</h2>
+			</SectionHeading>
 		</div>
 
 		<!-- Filament Tubes + Power Switch -->
@@ -272,7 +274,7 @@
 
 	<!-- Station-Aware Live Program Surface -->
 	<div class="mt-6">
-		<LiveConsolePanel variant="lab" />
+		<LiveConsolePanel variant="lab" headingLevel={3} />
 	</div>
 
 	<!-- Collapsible Archival Clippings & Full Schedule Drawer -->
@@ -281,14 +283,22 @@
 			<summary class="century-tap font-mono text-xs font-semibold tracking-wider uppercase">
 				<span>Archival Press Clippings &amp; Sources ({radio.broadcastDay.clippings.length})</span>
 			</summary>
-			<div class="century-scroll mt-3 max-h-72 space-y-2.5 overflow-y-auto pr-1">
+			<SectionHeading level={3} id="lab-clippings-heading" visuallyHidden>
+				Archival Press Clippings &amp; Sources
+			</SectionHeading>
+			<ScrollRegion
+				ariaLabelledby="lab-clippings-heading"
+				class="mt-3 max-h-72 space-y-2.5 overflow-y-auto pr-1"
+			>
 				{#each radio.broadcastDay.clippings as clip}
 					<article class="rounded-sm border border-[var(--cr-border)] bg-[var(--cr-dial-face)] p-3.5">
 						<div class="flex items-center justify-between gap-2 font-mono text-[10px] text-[var(--cr-muted)] uppercase">
 							<span>{clip.masthead}</span>
 							<span>{clip.date}</span>
 						</div>
-						<h4 class="font-editorial mt-1 text-base font-semibold text-[var(--cr-text)]">{clip.headline}</h4>
+						<SectionHeading level={4} class="font-editorial mt-1 text-base font-semibold text-[var(--cr-text)]">
+							{clip.headline}
+						</SectionHeading>
 						<p class="font-editorial mt-1 text-sm leading-relaxed text-[var(--cr-muted)]">{clip.summary}</p>
 						{#if clip.url}
 							<a
@@ -303,14 +313,20 @@
 						{/if}
 					</article>
 				{/each}
-			</div>
+			</ScrollRegion>
 		</details>
 
 		<details class="century-accordion-item rounded-lg border border-[var(--cr-border)] bg-[var(--cr-panel)] px-4 py-3">
 			<summary class="century-tap font-mono text-xs font-semibold tracking-wider uppercase">
 				<span>Complete Broadcast Program Guide ({radio.broadcastDay.segments.length} Shows · {formatClockSec(radio.broadcastDay.totalDurationSec)})</span>
 			</summary>
-			<div class="century-scroll mt-3 max-h-72 space-y-1.5 overflow-y-auto pr-1">
+			<SectionHeading level={3} id="lab-schedule-heading" visuallyHidden>
+				Complete Broadcast Program Guide
+			</SectionHeading>
+			<ScrollRegion
+				ariaLabelledby="lab-schedule-heading"
+				class="mt-3 max-h-72 space-y-1.5 overflow-y-auto pr-1"
+			>
 				{#each radio.broadcastDay.segments as seg, idx}
 					{@const active = idx === radio.currentSegmentIndex}
 					<SelectableButton
@@ -334,7 +350,7 @@
 						</span>
 					</SelectableButton>
 				{/each}
-			</div>
+			</ScrollRegion>
 		</details>
 	</div>
 </section>

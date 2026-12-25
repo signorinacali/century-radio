@@ -2,10 +2,14 @@
 	import { formatCenturyDateLong } from '$lib/data/sampleBroadcast';
 	import { radio } from '$lib/state/radioStore.svelte';
 	import { formatAudioStatusLabel, formatClockSec } from '$lib/utils/formatters';
+	import SectionHeading, { type HeadingLevel } from './SectionHeading.svelte';
 	import SelectableButton from './ui/SelectableButton.svelte';
 	import ToggleButton from './ui/ToggleButton.svelte';
 
-	let { variant = 'lab' }: { variant?: 'lab' | 'desk' } = $props();
+	let {
+		variant = 'lab',
+		headingLevel = 3
+	}: { variant?: 'lab' | 'desk'; headingLevel?: HeadingLevel } = $props();
 
 	const stationMode = $derived(radio.activeStationMeta.mode);
 	const isBroadcastLocked = $derived(radio.isSignalLocked && stationMode === 'broadcast');
@@ -85,9 +89,9 @@
 				<span class="font-mono text-[11px] font-semibold tracking-widest text-[var(--cr-accent)] uppercase">
 					{radio.activeStationMeta.frequencyKHz} kHz · {radio.activeStationMeta.callsign} · {radio.activeStationMeta.location}
 				</span>
-				<h3 class="font-editorial mt-1 text-xl font-semibold leading-snug">
+				<SectionHeading level={headingLevel} class="font-editorial mt-1 text-xl font-semibold leading-snug">
 					Transatlantic Marine &amp; Press Continuous-Wave Telegraphy
-				</h3>
+				</SectionHeading>
 			</div>
 			<span class="rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider uppercase">
 				{radio.power === 'ON' ? 'CW Keying · 750 Hz' : 'Receiver Standby'}
@@ -122,9 +126,9 @@
 				<span class="font-mono text-[11px] font-semibold tracking-widest text-[var(--cr-accent)] uppercase">
 					{radio.activeStationMeta.frequencyKHz} kHz · {radio.activeStationMeta.callsign} · {radio.activeStationMeta.location}
 				</span>
-				<h3 class="font-editorial mt-1 text-xl font-semibold leading-snug">
+				<SectionHeading level={headingLevel} class="font-editorial mt-1 text-xl font-semibold leading-snug">
 					United States Naval Observatory Standard Time Signal
-				</h3>
+				</SectionHeading>
 			</div>
 			<span class="inline-flex items-center gap-1.5 rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider uppercase">
 				<span
@@ -164,7 +168,7 @@
 				<span class="font-mono text-[11px] font-semibold tracking-widest text-[var(--cr-accent)] uppercase">
 					{radio.activeStationMeta.frequencyKHz} kHz · {radio.activeStationMeta.callsign} · {radio.activeStationMeta.location}
 				</span>
-				<h3 class="font-editorial mt-1 text-2xl font-semibold leading-snug">
+				<SectionHeading level={headingLevel} class="font-editorial mt-1 text-2xl font-semibold leading-snug">
 					{#if radio.currentKfoxTrack}
 						{radio.currentKfoxTrack.title}
 					{:else if radio.kfoxError}
@@ -174,7 +178,7 @@
 					{:else}
 						1920s Great 78 Archive Standby
 					{/if}
-				</h3>
+				</SectionHeading>
 				{#if radio.currentKfoxTrack}
 					<p class="mt-0.5 font-mono text-xs text-[var(--cr-muted)]">
 						{radio.currentKfoxTrack.creator} · Recorded {radio.currentKfoxTrack.year} · {radio.currentKfoxTrack.category.toUpperCase()}
@@ -372,9 +376,9 @@
 						</span>
 					{/if}
 				</div>
-				<h3 class="font-editorial mt-1.5 text-2xl font-semibold leading-snug tracking-tight">
+				<SectionHeading level={headingLevel} class="font-editorial mt-1.5 text-2xl font-semibold leading-snug tracking-tight">
 					{radio.currentSegment.title}
-				</h3>
+				</SectionHeading>
 				{#if radio.currentSegment.showName || radio.currentSegment.speakerRole}
 					<p class="mt-1 font-mono text-[11px] text-[var(--cr-muted)]">
 						{#if radio.currentSegment.showName}
