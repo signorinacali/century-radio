@@ -3,9 +3,10 @@
 	import { AM_MAX_KHZ, AM_MIN_KHZ } from '$lib/physics/dialPhysics';
 	import { radio } from '$lib/state/radioStore.svelte';
 	import { formatClockSec } from '$lib/utils/formatters';
+	import ClippingCard from './ClippingCard.svelte';
+	import DateNavigator from './DateNavigator.svelte';
 	import LiveConsolePanel from './LiveConsolePanel.svelte';
 	import PhosphorOscilloscope from './PhosphorOscilloscope.svelte';
-	import ExternalLinkIcon from './controls/ExternalLinkIcon.svelte';
 	import HistoricalDateControl from './controls/HistoricalDateControl.svelte';
 	import PowerWarmupControl from './controls/PowerWarmupControl.svelte';
 	import StationPresetStrip from './controls/StationPresetStrip.svelte';
@@ -78,7 +79,7 @@
 					{formatCenturyDateLong(radio.broadcastDay.id)}
 				</div>
 
-				<HistoricalDateControl variant="desk" idPrefix="desk" section="navigator" />
+				<DateNavigator variant="desk" idPrefix="desk" />
 			</div>
 
 			<!-- Center: Compact Amber CRT Scope + Tuning Dial -->
@@ -168,33 +169,7 @@
 						</p>
 					{:else}
 						{#each radio.broadcastDay.clippings as clip, idx}
-							<details
-								class="century-accordion-item py-3"
-								open={idx < 2}
-							>
-								<summary class="text-sm font-semibold leading-snug text-[var(--cr-text)]">
-									<span class="flex-1">
-										<span class="block font-mono text-[10px] font-semibold tracking-wider text-[var(--cr-accent)] uppercase">
-											{clip.masthead} · {clip.date}
-										</span>
-										<span class="font-editorial text-[0.98rem] font-semibold">{clip.headline}</span>
-									</span>
-								</summary>
-								<div class="font-editorial mt-2 border-t border-[var(--cr-border)] pt-2 text-sm leading-relaxed text-[var(--cr-muted)]">
-									<p>{clip.summary}</p>
-									{#if clip.url}
-										<a
-											href={clip.url}
-											target="_blank"
-											rel="noreferrer"
-											class="century-tap mt-2 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-[var(--cr-accent)] underline underline-offset-2"
-										>
-											<span>Read Original Primary Source</span>
-											<ExternalLinkIcon />
-										</a>
-									{/if}
-								</div>
-							</details>
+							<ClippingCard variant="desk" {clip} defaultOpen={idx < 2} />
 						{/each}
 					{/if}
 				</div>
