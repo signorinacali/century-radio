@@ -3,8 +3,11 @@
 	import { AM_MAX_KHZ, AM_MIN_KHZ } from '$lib/physics/dialPhysics';
 	import { radio } from '$lib/state/radioStore.svelte';
 	import { formatClockSec } from '$lib/utils/formatters';
+	import ArchiveTabs from './ArchiveTabs.svelte';
 	import LiveConsolePanel from './LiveConsolePanel.svelte';
 	import PhosphorOscilloscope from './PhosphorOscilloscope.svelte';
+	import ScrollRegion from './ScrollRegion.svelte';
+	import SectionHeading from './SectionHeading.svelte';
 	import ExternalLinkIcon from './controls/ExternalLinkIcon.svelte';
 	import HistoricalDateControl from './controls/HistoricalDateControl.svelte';
 	import PowerWarmupControl from './controls/PowerWarmupControl.svelte';
@@ -14,37 +17,8 @@
 
 	type DeskTab = 'clippings' | 'schedule';
 	let activeTab = $state<DeskTab>('clippings');
-	let tabRefs: Record<DeskTab, HTMLButtonElement | null> = {
-		clippings: null,
-		schedule: null
-	};
 
 	const stationMode = $derived(radio.activeStationMeta.mode);
-
-	function selectTab(tab: DeskTab, moveFocus = false) {
-		activeTab = tab;
-		if (moveFocus) {
-			tabRefs[tab]?.focus();
-		}
-	}
-
-	function onTabKeydown(e: KeyboardEvent) {
-		const order: DeskTab[] = ['clippings', 'schedule'];
-		const idx = order.indexOf(activeTab);
-		if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-			e.preventDefault();
-			selectTab(order[(idx + 1) % order.length], true);
-		} else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-			e.preventDefault();
-			selectTab(order[(idx - 1 + order.length) % order.length], true);
-		} else if (e.key === 'Home') {
-			e.preventDefault();
-			selectTab(order[0], true);
-		} else if (e.key === 'End') {
-			e.preventDefault();
-			selectTab(order[order.length - 1], true);
-		}
-	}
 </script>
 
 <section
@@ -74,9 +48,9 @@
 					</span>
 				</div>
 
-				<div class="font-editorial text-2xl font-semibold leading-tight tracking-tight">
+				<SectionHeading level={2} class="font-editorial text-2xl font-semibold leading-tight tracking-tight">
 					{formatCenturyDateLong(radio.broadcastDay.id)}
-				</div>
+				</SectionHeading>
 
 				<HistoricalDateControl variant="desk" idPrefix="desk" section="navigator" />
 			</div>
@@ -120,48 +94,22 @@
 	<!-- Two-Column Bauhaus Editorial Desk: Live Console + Press Wire / Schedule -->
 	<div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
 		<div class="lg:col-span-7">
-			<LiveConsolePanel variant="desk" />
+			<LiveConsolePanel variant="desk" headingLevel={3} />
 		</div>
 
 		<aside
-			aria-label="Archival Clippings and Program Guide"
+			aria-labelledby="desk-archive-heading"
 			class="rounded-md border border-[var(--cr-border)] bg-[var(--cr-chassis)] lg:col-span-5"
 		>
-			<div class="century-tablist px-3 pt-1 font-mono uppercase" role="tablist" aria-label="Editorial Desk Views">
-				<button
-					bind:this={tabRefs.clippings}
-					type="button"
-					role="tab"
-					id="desk-tab-clippings"
-					aria-selected={activeTab === 'clippings'}
-					tabindex={activeTab === 'clippings' ? 0 : -1}
-					onclick={() => selectTab('clippings')}
-					onkeydown={onTabKeydown}
-				>
-					Press Clippings ({radio.broadcastDay.clippings.length})
-				</button>
-				<button
-					bind:this={tabRefs.schedule}
-					type="button"
-					role="tab"
-					id="desk-tab-schedule"
-					aria-selected={activeTab === 'schedule'}
-					tabindex={activeTab === 'schedule' ? 0 : -1}
-					onclick={() => selectTab('schedule')}
-					onkeydown={onTabKeydown}
-				>
-					Program Guide ({stationMode === 'music_78' ? radio.kfoxPlaylist.length : radio.broadcastDay.segments.length})
-				</button>
-			</div>
+			<SectionHeading level={3} id="desk-archive-heading" visuallyHidden>
+				Archival Clippings and Program Guide
+			</SectionHeading>
 
-			<!-- Tab Panel 1: Press Clippings -->
-			<div
-				role="tabpanel"
-				aria-labelledby="desk-tab-clippings"
-				hidden={activeTab !== 'clippings' ? 'until-found' : undefined}
-				onbeforematch={() => selectTab('clippings')}
-			>
-				<div class="century-scroll max-h-[620px] divide-y divide-[var(--cr-border)] overflow-y-auto px-4 py-2">
+			{#snippet clippingsPanel()}
+				<ScrollRegion
+					ariaLabel="Press clippings list"
+					class="max-h-[620px] divide-y divide-[var(--cr-border)] overflow-y-auto px-4 py-2"
+				>
 					{#if radio.broadcastDay.clippings.length === 0}
 						<p class="py-3 font-mono text-xs text-[var(--cr-muted)]">
 							No archival clippings indexed for this date yet.
@@ -197,17 +145,14 @@
 							</details>
 						{/each}
 					{/if}
-				</div>
-			</div>
+				</ScrollRegion>
+			{/snippet}
 
-			<!-- Tab Panel 2: Program Guide -->
-			<div
-				role="tabpanel"
-				aria-labelledby="desk-tab-schedule"
-				hidden={activeTab !== 'schedule' ? 'until-found' : undefined}
-				onbeforematch={() => selectTab('schedule')}
-			>
-				<div class="century-scroll max-h-[620px] space-y-2 overflow-y-auto p-4">
+			{#snippet schedulePanel()}
+				<ScrollRegion
+					ariaLabel="Program guide list"
+					class="max-h-[620px] space-y-2 overflow-y-auto p-4"
+				>
 					{#if stationMode === 'music_78' && radio.kfoxPlaylist.length > 0}
 						<div class="mb-2 font-mono text-[10px] font-semibold tracking-wider text-[var(--cr-muted)] uppercase">
 							KFOX-78 Verified 1920s Turntable Rotation
@@ -278,8 +223,30 @@
 							</SelectableButton>
 						{/each}
 					{/if}
-				</div>
-			</div>
+				</ScrollRegion>
+			{/snippet}
+
+			<ArchiveTabs
+				bind:activeTabId={activeTab}
+				ariaLabel="Editorial Desk Views"
+				tablistClass="px-3 pt-1 font-mono uppercase"
+				tabs={[
+					{
+						id: 'clippings',
+						tabId: 'desk-tab-clippings',
+						panelId: 'desk-panel-clippings',
+						label: `Press Clippings (${radio.broadcastDay.clippings.length})`,
+						panel: clippingsPanel
+					},
+					{
+						id: 'schedule',
+						tabId: 'desk-tab-schedule',
+						panelId: 'desk-panel-schedule',
+						label: `Program Guide (${stationMode === 'music_78' ? radio.kfoxPlaylist.length : radio.broadcastDay.segments.length})`,
+						panel: schedulePanel
+					}
+				]}
+			/>
 		</aside>
 	</div>
 </section>
