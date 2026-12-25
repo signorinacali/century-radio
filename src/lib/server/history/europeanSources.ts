@@ -1,4 +1,6 @@
-import { fetchCachedWikitext } from './mediaWikiClient';
+import { MAX_BROADCAST_YEAR, MIN_BROADCAST_YEAR } from '$lib/server/broadcastService';
+import { getCachedJson, setCachedJson } from '$lib/server/cache/blobCache';
+import { fetchWikitext } from './mediaWikiClient';
 import { cleanWikitext } from './wikiChronicle';
 import { inferCategoryFromText, type IngestedFact } from './wikimedia';
 
@@ -113,31 +115,119 @@ function buildFact(
 	};
 }
 
+interface CompactEuropeanYearEntry {
+	events?: string[];
+	births?: string[];
+	deaths?: string[];
+}
+
+type EuropeanDayIndex = Record<string, CompactEuropeanYearEntry>;
+
+function sectionBucketKey(kind: IngestedFact['kind']): keyof CompactEuropeanYearEntry {
+	if (kind === 'birth') return 'births';
+	if (kind === 'death') return 'deaths';
+	return 'events';
+}
+
+function buildEuropeanDayIndex(wikitext: string, cfg: LangConfig): EuropeanDayIndex {
+	const index: EuropeanDayIndex = {};
+
+	for (const section of cfg.sections) {
+		const body = extractSection(wikitext, section.names);
+		if (!body) continue;
+
+		const bucketKey = sectionBucketKey(section.kind);
+		const limit = section.kind === 'event' ? 6 : 2;
+
+		for (const line of body.split(/\r?\n/)) {
+			const m = line.match(/^\*+\s*(\d{4})\s*[:–-]\s*(.+)$/);
+			if (!m) continue;
+			const itemYear = Number(m[1]);
+			if (itemYear < MIN_BROADCAST_YEAR || itemYear > MAX_BROADCAST_YEAR) continue;
+
+			const yearKey = String(itemYear);
+			const existingBucket = index[yearKey]?.[bucketKey];
+			if (existingBucket && existingBucket.length >= limit) continue;
+
+			const text = cleanWikitext(m[2]);
+			if (text.length < 12) continue;
+
+			let entry = index[yearKey];
+			if (!entry) {
+				entry = {};
+				index[yearKey] = entry;
+			}
+			let bucket = entry[bucketKey];
+			if (!bucket) {
+				bucket = [];
+				entry[bucketKey] = bucket;
+			}
+			bucket.push(text);
+		}
+	}
+
+	return index;
+}
+
+function buildFactsFromEuropeanIndex(
+	index: EuropeanDayIndex,
+	cfg: LangConfig,
+	year: number,
+	isoDate: string,
+	pageTitle: string
+): IngestedFact[] {
+	const entry = index[String(year)];
+	if (!entry) return [];
+
+	const facts: IngestedFact[] = [];
+	for (const section of cfg.sections) {
+		const bucketKey = sectionBucketKey(section.kind);
+		const limit = section.kind === 'event' ? 6 : 2;
+		const items = entry[bucketKey];
+		if (!items) continue;
+		for (const text of items.slice(0, limit)) {
+			facts.push(buildFact(cfg.lang, section.kind, text, year, isoDate, pageTitle));
+		}
+	}
+	return facts;
+}
+
 export async function fetchEuropeanFacts(isoDate: string): Promise<IngestedFact[]> {
 	const [year, month, day] = isoDate.split('-').map(Number);
-	if (!year || !month || !day) return [];
+	if (
+		!year ||
+		!month ||
+		!day ||
+		year < MIN_BROADCAST_YEAR ||
+		year > MAX_BROADCAST_YEAR ||
+		month < 1 ||
+		month > 12 ||
+		day < 1 ||
+		day > 31
+	) {
+		return [];
+	}
+
+	const mm = String(month).padStart(2, '0');
+	const dd = String(day).padStart(2, '0');
 
 	const results = await Promise.allSettled(
 		LANG_CONFIGS.map(async (cfg) => {
 			const pageTitle = dayPageTitle(cfg, year, month, day);
 			if (!pageTitle) return [];
-			const wikitext = await fetchCachedWikitext(
-				pageTitle,
-				`wiki-day-eu/${cfg.lang}/${isoDate}.json`,
-				cfg.lang
-			);
+
+			const cacheKey = `wiki-day-eu/v2/${cfg.lang}/${mm}-${dd}.json`;
+			const cached = await getCachedJson<EuropeanDayIndex>(cacheKey);
+			if (cached !== null) {
+				return buildFactsFromEuropeanIndex(cached, cfg, year, isoDate, pageTitle);
+			}
+
+			const wikitext = await fetchWikitext(pageTitle, cfg.lang);
 			if (!wikitext) return [];
 
-			const facts: IngestedFact[] = [];
-			for (const section of cfg.sections) {
-				const body = extractSection(wikitext, section.names);
-				if (!body) continue;
-				const limit = section.kind === 'event' ? 6 : 2;
-				for (const text of parseYearBullets(body, year, section.kind).slice(0, limit)) {
-					facts.push(buildFact(cfg.lang, section.kind, text, year, isoDate, pageTitle));
-				}
-			}
-			return facts;
+			const index = buildEuropeanDayIndex(wikitext, cfg);
+			await setCachedJson(cacheKey, index);
+			return buildFactsFromEuropeanIndex(index, cfg, year, isoDate, pageTitle);
 		})
 	);
 
