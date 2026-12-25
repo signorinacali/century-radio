@@ -140,10 +140,15 @@ export async function resolveTtsAudio(
 		await setCachedAudio(cacheKey, audioBytes, 'audio/mpeg');
 		return { ok: true, bytes: audioBytes, cacheKey, fromCache: false };
 	} catch (err) {
+		console.error(
+			'[tts/prewarm] TTS synthesis failed',
+			{ stationId, date: req.date, segmentId: req.segmentId, part: req.part },
+			err
+		);
 		return {
 			ok: false,
 			status: 503,
-			error: err instanceof Error ? err.message : 'TTS synthesis unavailable'
+			error: 'TTS synthesis unavailable'
 		};
 	}
 }

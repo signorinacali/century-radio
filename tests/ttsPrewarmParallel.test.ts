@@ -483,7 +483,9 @@ describe('TTS pre-warm', () => {
 		expect(normalBody.prewarmed).toHaveLength(6);
 		expect(normalBody.tts.incomplete).toBe(false);
 		expect(normalBody.tts.cached).toBeGreaterThan(0);
-		expect(normalBody.ttsDetail).toBeDefined();
+		expect(normalBody.ttsDetail).toBeUndefined();
+		expect(normalBody).not.toHaveProperty('blobErrorAfterPrewarm');
+		expect(normalBody).not.toHaveProperty('lastBlobError');
 
 		const lastBroadcastEnd = events.reduce(
 			(maxIdx, ev, idx) => (ev.startsWith('broadcast:end:') ? idx : maxIdx),

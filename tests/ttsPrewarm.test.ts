@@ -474,3 +474,110 @@ describe('TTS segment and Blob key validation', () => {
 		expect(blobMocks.put).not.toHaveBeenCalled();
 	});
 });
+
+describe('TTS error sanitization', () => {
+	beforeEach(() => {
+		clearMemoryCaches();
+		blobMocks.get.mockReset().mockResolvedValue(null);
+		blobMocks.put.mockReset().mockResolvedValue(undefined);
+	});
+
+	afterEach(() => {
+		delete process.env.DEEPGRAM_API_KEY;
+		process.env.BLOB_READ_WRITE_TOKEN = '';
+		vi.restoreAllMocks();
+	});
+
+	it('returns HTTP 503 with a generic message when DEEPGRAM_API_KEY is missing and logs raw error server-side', async () => {
+		delete process.env.DEEPGRAM_API_KEY;
+		const day = buildDeterministicBroadcast('1926-07-19', sampleFacts, 'wcrn');
+		await setCachedJson(buildBroadcastCacheKey('1926-07-19', 'wcrn'), day);
+		const targetSegment = day.segments.find((s) => s.audio.sourceType === 'tts_blob');
+		expect(targetSegment).toBeDefined();
+
+		const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+		const resolved = await resolveTtsAudio({
+			date: '1926-07-19',
+			stationId: 'wcrn',
+			segmentId: targetSegment!.id,
+			part: 'main'
+		});
+		expect(resolved).toEqual({
+			ok: false,
+			status: 503,
+			error: 'TTS synthesis unavailable'
+		});
+
+		const url = new URL(
+			`https://century.test/api/tts?date=1926-07-19&station=wcrn&segment=${encodeURIComponent(targetSegment!.id)}`
+		);
+		let thrown: unknown;
+		try {
+			await ttsGetHandler({ url } as Parameters<typeof ttsGetHandler>[0]);
+		} catch (err) {
+			thrown = err;
+		}
+		expect(thrown).toMatchObject({
+			status: 503,
+			body: { message: 'TTS synthesis unavailable' }
+		});
+		expect(JSON.stringify(thrown)).not.toContain('DEEPGRAM_API_KEY');
+		expect(errorSpy).toHaveBeenCalledWith(
+			'[tts/prewarm] TTS synthesis failed',
+			expect.objectContaining({
+				stationId: 'wcrn',
+				date: '1926-07-19',
+				segmentId: targetSegment!.id,
+				part: 'main'
+			}),
+			expect.objectContaining({ message: 'DEEPGRAM_API_KEY is not configured' })
+		);
+	});
+
+	it('returns HTTP 503 with a generic message when Deepgram returns an upstream error body', async () => {
+		process.env.DEEPGRAM_API_KEY = 'test-deepgram-key';
+		const day = buildDeterministicBroadcast('1926-07-19', sampleFacts, 'wcrn');
+		await setCachedJson(buildBroadcastCacheKey('1926-07-19', 'wcrn'), day);
+		const targetSegment = day.segments.find((s) => s.audio.sourceType === 'tts_blob');
+		expect(targetSegment).toBeDefined();
+
+		const upstreamSecretBody = '{"err_code":"INVALID_AUTH","err_msg":"Upstream Deepgram secret detail"}';
+		const fetchSpy = vi
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValue(new Response(upstreamSecretBody, { status: 401 }));
+		const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+		const url = new URL(
+			`https://century.test/api/tts?date=1926-07-19&station=wcrn&segment=${encodeURIComponent(targetSegment!.id)}`
+		);
+		let thrown: unknown;
+		try {
+			await ttsGetHandler({ url } as Parameters<typeof ttsGetHandler>[0]);
+		} catch (err) {
+			thrown = err;
+		}
+
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+		expect(thrown).toMatchObject({
+			status: 503,
+			body: { message: 'TTS synthesis unavailable' }
+		});
+		const serialized = JSON.stringify(thrown);
+		expect(serialized).not.toContain('INVALID_AUTH');
+		expect(serialized).not.toContain('Upstream Deepgram secret detail');
+		expect(serialized).not.toContain('Deepgram TTS failed');
+		expect(errorSpy).toHaveBeenCalledWith(
+			'[tts/prewarm] TTS synthesis failed',
+			expect.objectContaining({
+				stationId: 'wcrn',
+				date: '1926-07-19',
+				segmentId: targetSegment!.id,
+				part: 'main'
+			}),
+			expect.objectContaining({
+				message: expect.stringContaining('Deepgram TTS failed (401)')
+			})
+		);
+	});
+});
