@@ -13,7 +13,8 @@ const blobMocks = vi.hoisted(() => {
 		get: vi.fn(),
 		head: vi.fn(),
 		list: vi.fn(),
-		put: vi.fn()
+		put: vi.fn(),
+		waitUntil: vi.fn()
 	};
 });
 
@@ -25,9 +26,16 @@ vi.mock('@vercel/blob', () => ({
 	put: blobMocks.put
 }));
 
+vi.mock('@vercel/functions', () => ({
+	waitUntil: blobMocks.waitUntil
+}));
+
 import {
+	BLOB_PUT_TIMEOUT_MS,
 	BoundedLruCache,
 	clearMemoryCaches,
+	flushPendingBlobWrites,
+	getCachedAudio,
 	getCachedAudioStream,
 	getCachedJson,
 	getLastBlobError,
@@ -104,10 +112,12 @@ describe('blobCache', () => {
 		blobMocks.head.mockReset();
 		blobMocks.list.mockReset();
 		blobMocks.put.mockReset();
+		blobMocks.waitUntil.mockReset();
 		delete process.env.BLOB_READ_WRITE_TOKEN;
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
+		await flushPendingBlobWrites();
 		delete process.env.BLOB_READ_WRITE_TOKEN;
 		vi.restoreAllMocks();
 	});
@@ -228,6 +238,181 @@ describe('blobCache', () => {
 		blobMocks.head.mockRejectedValueOnce(new Error('network timeout during head'));
 		expect(await hasCachedBlob('tts/network-fail.mp3')).toBe(false);
 		expect(getLastBlobError()).toBe('network timeout during head');
+	});
+
+	it('resolves setCachedJson before delayed put() finishes, populates memory immediately, passes abortSignal, and registers with waitUntil', async () => {
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-rw-token';
+		let resolvePut!: () => void;
+		let putSettled = false;
+		blobMocks.put.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					resolvePut = () => {
+						putSettled = true;
+						resolve();
+					};
+				})
+		);
+
+		const payload = { id: '1926-07-19', ok: true };
+		await setCachedJson('broadcasts/wcrn/1926-07-19.v3.json', payload);
+
+		// Returned before remote put() completed
+		expect(putSettled).toBe(false);
+		// Memory cache populated synchronously before remote I/O finishes
+		expect(await getCachedJson('broadcasts/wcrn/1926-07-19.v3.json')).toBe(payload);
+		expect(blobMocks.get).not.toHaveBeenCalled();
+
+		// put() received an AbortSignal timeout guard
+		expect(blobMocks.put).toHaveBeenCalledTimes(1);
+		const putOptions = blobMocks.put.mock.calls[0][2] as { abortSignal?: AbortSignal };
+		expect(putOptions.abortSignal).toBeInstanceOf(AbortSignal);
+		expect(BLOB_PUT_TIMEOUT_MS).toBeGreaterThan(0);
+
+		// Background promise registered with Vercel waitUntil
+		expect(blobMocks.waitUntil).toHaveBeenCalledTimes(1);
+		expect(blobMocks.waitUntil.mock.calls[0][0]).toBeInstanceOf(Promise);
+
+		resolvePut();
+		await flushPendingBlobWrites();
+		expect(putSettled).toBe(true);
+	});
+
+	it('resolves setCachedAudio before delayed put() finishes, populates memory immediately, passes abortSignal, and registers with waitUntil', async () => {
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-rw-token';
+		let resolvePut!: () => void;
+		let putSettled = false;
+		blobMocks.put.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					resolvePut = () => {
+						putSettled = true;
+						resolve();
+					};
+				})
+		);
+
+		const bytes = new Uint8Array([0x49, 0x44, 0x33, 0x04]);
+		await setCachedAudio('tts/v3/wcrn/1926-07-19/seg-bg.mp3', bytes, 'audio/mpeg');
+
+		// Returned before remote put() completed
+		expect(putSettled).toBe(false);
+		// Memory cache populated immediately
+		expect(await getCachedAudio('tts/v3/wcrn/1926-07-19/seg-bg.mp3')).toBe(bytes);
+		expect(blobMocks.get).not.toHaveBeenCalled();
+
+		// put() received an AbortSignal timeout guard
+		expect(blobMocks.put).toHaveBeenCalledTimes(1);
+		const putOptions = blobMocks.put.mock.calls[0][2] as { abortSignal?: AbortSignal };
+		expect(putOptions.abortSignal).toBeInstanceOf(AbortSignal);
+
+		// Background promise registered with Vercel waitUntil
+		expect(blobMocks.waitUntil).toHaveBeenCalledTimes(1);
+		expect(blobMocks.waitUntil.mock.calls[0][0]).toBeInstanceOf(Promise);
+
+		resolvePut();
+		await flushPendingBlobWrites();
+		expect(putSettled).toBe(true);
+	});
+
+	it('records failed background put() errors in lastBlobError without throwing or unhandled rejections', async () => {
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-rw-token';
+		const unhandled: unknown[] = [];
+		const onUnhandled = (reason: unknown) => {
+			unhandled.push(reason);
+		};
+		process.on('unhandledRejection', onUnhandled);
+
+		try {
+			blobMocks.put.mockRejectedValueOnce(new Error('json blob upload failed'));
+			await expect(setCachedJson('broadcasts/wcrn/fail.json', { ok: false })).resolves.toBeUndefined();
+			await flushPendingBlobWrites();
+			expect(getLastBlobError()).toBe('json blob upload failed');
+
+			blobMocks.put.mockRejectedValueOnce(new Error('audio blob upload timed out'));
+			await expect(
+				setCachedAudio('tts/v3/wcrn/1926-07-19/fail.mp3', new Uint8Array([1, 2, 3]))
+			).resolves.toBeUndefined();
+			await flushPendingBlobWrites();
+			expect(getLastBlobError()).toBe('audio blob upload timed out');
+
+			// Also verify safe fallback when waitUntil throws outside Vercel runtime
+			blobMocks.waitUntil.mockImplementationOnce(() => {
+				throw new Error('No Vercel request context');
+			});
+			blobMocks.put.mockResolvedValueOnce({ url: 'https://blob.example/fallback.json' });
+			await expect(setCachedJson('broadcasts/wcrn/fallback.json', { ok: true })).resolves.toBeUndefined();
+			await flushPendingBlobWrites();
+
+			expect(unhandled).toEqual([]);
+		} finally {
+			process.off('unhandledRejection', onUnhandled);
+		}
+	});
+
+	it('flushPendingBlobWrites() waits for all in-flight uploads to settle and respects an optional timeoutMs bound', async () => {
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-rw-token';
+		let resolveFirst!: () => void;
+		let rejectSecond!: (err: Error) => void;
+		let settledCount = 0;
+
+		blobMocks.put
+			.mockImplementationOnce(
+				() =>
+					new Promise<void>((resolve) => {
+						resolveFirst = () => {
+							settledCount++;
+							resolve();
+						};
+					})
+			)
+			.mockImplementationOnce(
+				() =>
+					new Promise<void>((_resolve, reject) => {
+						rejectSecond = (err: Error) => {
+							settledCount++;
+							reject(err);
+						};
+					})
+			);
+
+		await setCachedJson('broadcasts/wcrn/flush-1.json', { n: 1 });
+		await setCachedAudio('tts/v3/wcrn/1926-07-19/flush-2.mp3', new Uint8Array([5, 6]));
+
+		let flushDone = false;
+		const flushPromise = flushPendingBlobWrites().then(() => {
+			flushDone = true;
+		});
+
+		await Promise.resolve();
+		expect(flushDone).toBe(false);
+
+		resolveFirst();
+		await Promise.resolve();
+		expect(flushDone).toBe(false);
+
+		rejectSecond(new Error('second upload rejected'));
+		await flushPromise;
+		expect(flushDone).toBe(true);
+		expect(settledCount).toBe(2);
+		expect(getLastBlobError()).toBe('second upload rejected');
+
+		// Bounded flush returns once timeoutMs elapses even if a put() is still stalled
+		let resolveStalled!: () => void;
+		blobMocks.put.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					resolveStalled = resolve;
+				})
+		);
+		await setCachedJson('broadcasts/wcrn/stalled.json', { stalled: true });
+
+		const start = Date.now();
+		await flushPendingBlobWrites(30);
+		expect(Date.now() - start).toBeLessThan(200);
+
+		resolveStalled();
+		await flushPendingBlobWrites();
 	});
 });
 

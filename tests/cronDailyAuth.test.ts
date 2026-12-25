@@ -1,12 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockEnv, mockPrewarmTtsForStations, mockGetOrCreateBroadcastDay, mockGetLastBlobError } =
-	vi.hoisted(() => ({
-		mockEnv: {} as Record<string, string | undefined>,
-		mockPrewarmTtsForStations: vi.fn(),
-		mockGetOrCreateBroadcastDay: vi.fn(),
-		mockGetLastBlobError: vi.fn()
-	}));
+const {
+	mockEnv,
+	mockPrewarmTtsForStations,
+	mockGetOrCreateBroadcastDay,
+	mockGetLastBlobError,
+	mockFlushPendingBlobWrites
+} = vi.hoisted(() => ({
+	mockEnv: {} as Record<string, string | undefined>,
+	mockPrewarmTtsForStations: vi.fn(),
+	mockGetOrCreateBroadcastDay: vi.fn(),
+	mockGetLastBlobError: vi.fn(),
+	mockFlushPendingBlobWrites: vi.fn()
+}));
 
 vi.mock('$env/dynamic/private', () => ({
 	env: mockEnv
@@ -21,6 +27,7 @@ vi.mock('$lib/server/broadcastService', () => ({
 }));
 
 vi.mock('$lib/server/cache/blobCache', () => ({
+	flushPendingBlobWrites: mockFlushPendingBlobWrites,
 	getLastBlobError: mockGetLastBlobError
 }));
 
@@ -42,6 +49,8 @@ describe('GET /api/cron/daily authentication', () => {
 		mockPrewarmTtsForStations.mockReset();
 		mockGetOrCreateBroadcastDay.mockReset();
 		mockGetLastBlobError.mockReset();
+		mockFlushPendingBlobWrites.mockReset();
+		mockFlushPendingBlobWrites.mockResolvedValue(undefined);
 
 		mockPrewarmTtsForStations.mockResolvedValue({
 			'wcrn:1926-07-19': {
@@ -156,5 +165,48 @@ describe('GET /api/cron/daily authentication', () => {
 		expect(body.ttsDetail).toBeDefined();
 		expect(mockPrewarmTtsForStations).toHaveBeenCalledTimes(1);
 		expect(mockGetOrCreateBroadcastDay).toHaveBeenCalledTimes(6);
+	});
+
+	it('awaits flushPendingBlobWrites() with a bounded budget before reading getLastBlobError()', async () => {
+		mockEnv.CRON_SECRET = 'super-secret-token';
+		const callOrder: string[] = [];
+		let blobError: string | null = null;
+
+		mockPrewarmTtsForStations.mockImplementationOnce(async () => {
+			callOrder.push('prewarm');
+			return {
+				'wcrn:1926-07-19': {
+					ok: true,
+					synthesized: 2,
+					cached: 0,
+					failed: 0,
+					incomplete: false
+				}
+			};
+		});
+
+		mockFlushPendingBlobWrites.mockImplementationOnce(async (budgetMs?: number) => {
+			callOrder.push('flush:start');
+			expect(typeof budgetMs).toBe('number');
+			expect(budgetMs).toBeGreaterThan(0);
+			expect(budgetMs).toBeLessThanOrEqual(52000);
+			await Promise.resolve();
+			blobError = 'background blob put failed during flush';
+			callOrder.push('flush:end');
+		});
+
+		mockGetLastBlobError.mockImplementation(() => {
+			callOrder.push('getLastBlobError');
+			return blobError;
+		});
+
+		const res = await GET(makeEvent('Bearer super-secret-token', '?debug=1'));
+		expect(res.status).toBe(200);
+		const body = await res.json();
+
+		expect(mockFlushPendingBlobWrites).toHaveBeenCalledTimes(1);
+		expect(callOrder.slice(0, 4)).toEqual(['prewarm', 'flush:start', 'flush:end', 'getLastBlobError']);
+		expect(body.ttsDetail.blobErrorAfterPrewarm).toBe('background blob put failed during flush');
+		expect(body.ttsDetail.lastBlobError).toBe('background blob put failed during flush');
 	});
 });
