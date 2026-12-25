@@ -5,6 +5,18 @@ import { encodeMorseSymbols, type MorseSymbolEvent } from './morseEncoder';
 export type StreamErrorReason = 'error' | 'stalled';
 
 export const STREAM_STALL_TIMEOUT_MS = 12_000;
+export const DECODED_CACHE_MAX_ENTRIES = 4;
+export const DECODED_CACHE_MAX_BYTES = 8 * 1024 * 1024; // 8 MiB uncompressed float32 PCM
+
+/**
+ * Estimates uncompressed float32 PCM memory footprint for a decoded AudioBuffer.
+ * Web Audio stores 4 bytes per sample per channel.
+ */
+export function estimateAudioBufferBytes(buf: AudioBuffer): number {
+	const channels = Number.isFinite(buf.numberOfChannels) && buf.numberOfChannels > 0 ? buf.numberOfChannels : 1;
+	const length = Number.isFinite(buf.length) && buf.length > 0 ? buf.length : 0;
+	return channels * length * 4;
+}
 
 export interface AudioPlayOptions {
 	startOffsetSec?: number;
@@ -95,10 +107,13 @@ export class CenturyAudioGraph {
 	private activeBufferPausedOffsetSec = 0;
 	private activeBufferOnEnded: (() => void) | null = null;
 	private audioAbortController: AbortController | null = null;
-	private decodedCache = new Map<string, AudioBuffer>();
+	private decodedCache = new Map<string, { buffer: AudioBuffer; bytes: number }>();
+	private decodedCacheBytes = 0;
+	private readonly decodedCacheMaxEntries = DECODED_CACHE_MAX_ENTRIES;
+	private readonly decodedCacheMaxBytes = DECODED_CACHE_MAX_BYTES;
 	private prefetchInFlight = new Map<string, Promise<void>>();
 
-	// Stream HTMLAudioElement state (Great 78rpm)
+	// Stream HTMLAudioElement state (Great 78rpm & main TTS narration)
 	private streamElement: HTMLAudioElement | null = null;
 	private streamMediaSource: MediaElementAudioSourceNode | null = null;
 	private isStreamActive = false;
@@ -728,25 +743,49 @@ export class CenturyAudioGraph {
 		this.prefetchInFlight.set(url, p);
 	}
 
+	getDecodedCacheStats(): { entries: number; bytes: number; maxEntries: number; maxBytes: number } {
+		return {
+			entries: this.decodedCache.size,
+			bytes: this.decodedCacheBytes,
+			maxEntries: this.decodedCacheMaxEntries,
+			maxBytes: this.decodedCacheMaxBytes
+		};
+	}
+
 	private storeDecodedCache(url: string, buf: AudioBuffer): void {
-		if (this.decodedCache.has(url)) {
+		const entryBytes = estimateAudioBufferBytes(buf);
+		const existing = this.decodedCache.get(url);
+		if (existing) {
+			this.decodedCacheBytes -= existing.bytes;
 			this.decodedCache.delete(url);
 		}
-		this.decodedCache.set(url, buf);
-		while (this.decodedCache.size > 4) {
-			const oldestKey = this.decodedCache.keys().next().value;
-			if (oldestKey) {
-				this.decodedCache.delete(oldestKey);
-			} else {
-				break;
-			}
+
+		if (this.decodedCacheMaxEntries <= 0 || entryBytes > this.decodedCacheMaxBytes) {
+			return;
 		}
+
+		while (
+			this.decodedCache.size >= this.decodedCacheMaxEntries ||
+			(this.decodedCacheBytes + entryBytes > this.decodedCacheMaxBytes && this.decodedCache.size > 0)
+		) {
+			const oldestKey = this.decodedCache.keys().next().value;
+			if (oldestKey === undefined) break;
+			const oldest = this.decodedCache.get(oldestKey);
+			if (oldest) {
+				this.decodedCacheBytes -= oldest.bytes;
+			}
+			this.decodedCache.delete(oldestKey);
+		}
+
+		this.decodedCache.set(url, { buffer: buf, bytes: entryBytes });
+		this.decodedCacheBytes += entryBytes;
 	}
 
 	async playStreamUrl(url: string, opts: AudioPlayOptions = {}): Promise<boolean> {
 		if (!this.ctx || !this.isInitialized) return false;
 		this.stopCurrentAudio();
 		const token = this.playbackToken;
+		let reportStreamError: ((reason: StreamErrorReason) => void) | null = null;
 
 		try {
 			if (!this.streamElement) {
@@ -760,8 +799,10 @@ export class CenturyAudioGraph {
 			const el = this.streamElement;
 			this.isStreamActive = true;
 			let errorReported = false;
+			let startOffsetApplied = false;
+			let loadedReported = false;
 
-			const reportStreamError = (reason: StreamErrorReason) => {
+			reportStreamError = (reason: StreamErrorReason) => {
 				if (errorReported || token !== this.playbackToken) return;
 				errorReported = true;
 				this.clearStreamStallTimer();
@@ -774,13 +815,38 @@ export class CenturyAudioGraph {
 				opts.onError?.(reason);
 			};
 
+			const applyStartOffset = () => {
+				if (startOffsetApplied || !opts.startOffsetSec || opts.startOffsetSec <= 0.5) return;
+				const dur = Number.isFinite(el.duration) ? el.duration : 0;
+				if (dur <= 0) return;
+				if (opts.startOffsetSec < Math.max(0.5, dur - 0.5)) {
+					try {
+						el.currentTime = opts.startOffsetSec;
+						startOffsetApplied = true;
+					} catch {
+						// Retry on canplay/playing if media is not yet seekable
+					}
+				} else {
+					startOffsetApplied = true;
+				}
+			};
+
+			const reportLoadedIfReady = () => {
+				if (loadedReported) return;
+				const dur = Number.isFinite(el.duration) ? el.duration : 0;
+				if (dur > 0) {
+					loadedReported = true;
+					opts.onLoaded?.(dur);
+				}
+			};
+
 			const armStallTimer = () => {
 				if (token !== this.playbackToken || !this.isStreamActive || el.paused) return;
 				if (this.streamStallTimer !== null) return;
 				this.streamStallTimer = setTimeout(() => {
 					this.streamStallTimer = null;
 					if (token !== this.playbackToken || !this.isStreamActive || el.paused) return;
-					reportStreamError('stalled');
+					reportStreamError?.('stalled');
 				}, STREAM_STALL_TIMEOUT_MS);
 			};
 
@@ -792,23 +858,16 @@ export class CenturyAudioGraph {
 
 			const handleBufferingEnd = () => {
 				if (token !== this.playbackToken || !this.isStreamActive) return;
+				applyStartOffset();
+				reportLoadedIfReady();
 				this.clearStreamStallTimer();
 				opts.onBufferingChange?.(false);
 			};
 
 			el.onloadedmetadata = () => {
 				if (token !== this.playbackToken) return;
-				const dur = Number.isFinite(el.duration) ? el.duration : 0;
-				if (opts.startOffsetSec && opts.startOffsetSec > 1 && dur > opts.startOffsetSec + 3) {
-					try {
-						el.currentTime = opts.startOffsetSec;
-					} catch {
-						// Ignore seek error before ready
-					}
-				}
-				if (dur > 0) {
-					opts.onLoaded?.(dur);
-				}
+				applyStartOffset();
+				reportLoadedIfReady();
 			};
 
 			el.onwaiting = handleBufferingStart;
@@ -825,7 +884,7 @@ export class CenturyAudioGraph {
 			};
 
 			el.onerror = () => {
-				reportStreamError('error');
+				reportStreamError?.('error');
 			};
 
 			el.src = url;
@@ -833,8 +892,14 @@ export class CenturyAudioGraph {
 			return token === this.playbackToken && this.isStreamActive;
 		} catch {
 			if (token === this.playbackToken) {
-				this.clearStreamStallTimer();
-				this.isStreamActive = false;
+				if (reportStreamError) {
+					reportStreamError('error');
+				} else {
+					this.clearStreamStallTimer();
+					this.isStreamActive = false;
+					opts.onBufferingChange?.(false);
+					opts.onError?.('error');
+				}
 			}
 			return false;
 		}
@@ -849,7 +914,13 @@ export class CenturyAudioGraph {
 		this.audioAbortController = controller;
 
 		try {
-			let audioBuffer = this.decodedCache.get(url);
+			const cachedEntry = this.decodedCache.get(url);
+			let audioBuffer = cachedEntry?.buffer;
+			if (cachedEntry) {
+				// Refresh LRU recency on hit
+				this.decodedCache.delete(url);
+				this.decodedCache.set(url, cachedEntry);
+			}
 			if (!audioBuffer) {
 				const res = await fetch(url, { signal: controller.signal });
 				if (!res.ok) {
@@ -893,6 +964,8 @@ export class CenturyAudioGraph {
 		this.isPoweredOn = false;
 		this.stopCurrentAudio();
 		this.stopAuxiliaryGenerator();
+		this.decodedCache.clear();
+		this.decodedCacheBytes = 0;
 		if (this.ctx) {
 			void this.ctx.close();
 			this.ctx = null;
