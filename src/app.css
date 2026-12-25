@@ -24,13 +24,13 @@
 	--cr-dial-face: light-dark(#fcfbf7, #10100f);
 	--cr-card: light-dark(#f9f7f1, #1a1a18);
 	--cr-newsprint: light-dark(#fcfbf7, #181816);
-	--cr-border: light-dark(#c9c3b7, #32312e);
-	--cr-border-strong: light-dark(#a8a194, #4a4842);
+	--cr-border: light-dark(#827c70, #76736c);
+	--cr-border-strong: light-dark(#635e54, #969289);
 	--cr-text: light-dark(#1d1c1a, #edeae2);
 	--cr-muted: light-dark(#57524a, #a8a298);
 	--cr-accent: light-dark(#8c4a1f, #d99b66);
 	--cr-accent-ink: light-dark(#ffffff, #161615);
-	--cr-track: light-dark(#cfc9bd, #343330);
+	--cr-track: light-dark(#7c766a, #7a7770);
 	--cr-scrollbar-thumb: light-dark(#7a746a, #7e786e);
 	--cr-scrollbar-track: light-dark(#eae6dc, #1a1a18);
 	--focus-ring-color: var(--cr-accent);
@@ -45,13 +45,13 @@
 	--cr-dial-face: light-dark(#faf8f2, #0b1510);
 	--cr-card: light-dark(#faf8f2, #13231c);
 	--cr-newsprint: light-dark(#faf8f2, #13231c);
-	--cr-border: light-dark(#c6bfa9, #2a4338);
-	--cr-border-strong: light-dark(#9e9272, #466857);
+	--cr-border: light-dark(#807963, #5f8272);
+	--cr-border-strong: light-dark(#615b49, #80a392);
 	--cr-text: light-dark(#10211a, #f0ece1);
 	--cr-muted: light-dark(#3f554b, #a2b3aa);
 	--cr-accent: light-dark(#7a5611, #d8ae56);
 	--cr-accent-ink: light-dark(#faf8f2, #101e18);
-	--cr-track: light-dark(#cfc8b6, #243a30);
+	--cr-track: light-dark(#7a735e, #638777);
 	--cr-scrollbar-thumb: light-dark(#6a7c72, #5f7a6d);
 	--cr-scrollbar-track: light-dark(#e8e4d8, #101e18);
 }
@@ -268,20 +268,20 @@ input[type="checkbox"][role="switch"].century-switch:focus-visible {
 /* Styled native <progress> bar (modern-web-guidance: progress) */
 progress.century-progress {
 	--progress-bar-radius: 999px;
-	--progress-bar-track: var(--cr-track);
+	--progress-bar-track: var(--cr-well);
 	--progress-bar-fill: var(--cr-accent);
 	--progress-bar-indeterminate-size: 30%;
 	--progress-bar-indeterminate-animation-duration: 1.5s;
 
 	appearance: none;
-	border: 0 solid;
+	border: 1px solid var(--cr-border-strong);
 	overflow: clip;
 	container-type: inline-size;
 	display: block;
 	inline-size: 100%;
 	block-size: 0.42rem;
 	border-radius: var(--progress-bar-radius);
-	background: var(--progress-bar-track);
+	background: var(--cr-well);
 	box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.12);
 
 	@media (prefers-reduced-motion: reduce) {
