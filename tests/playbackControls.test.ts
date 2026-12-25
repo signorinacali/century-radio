@@ -419,3 +419,481 @@ describe('RadioStore voice recovery and browser speech lifecycle', () => {
 		expect(cancelMock).toHaveBeenCalled();
 	});
 });
+
+describe('CenturyAudioGraph in-flight prefetch join and archive stream preloading', () => {
+	interface FakeStreamElement {
+		src: string;
+		srcAssignments: string[];
+		crossOrigin: string;
+		preload: string;
+		currentTime: number;
+		duration: number;
+		readyState: number;
+		error: unknown;
+		paused: boolean;
+		ended: boolean;
+		onloadedmetadata: (() => void) | null;
+		onended: (() => void) | null;
+		onerror: (() => void) | null;
+		onwaiting: (() => void) | null;
+		onstalled: (() => void) | null;
+		onplaying: (() => void) | null;
+		oncanplay: (() => void) | null;
+		play: ReturnType<typeof vi.fn>;
+		pause: ReturnType<typeof vi.fn>;
+		removeAttribute: ReturnType<typeof vi.fn>;
+		load: ReturnType<typeof vi.fn>;
+	}
+
+	function createFakeStreamElement(initialReadyState = 0): FakeStreamElement {
+		let srcValue = '';
+		const srcAssignments: string[] = [];
+		const el: FakeStreamElement = {
+			get src() {
+				return srcValue;
+			},
+			set src(v: string) {
+				srcValue = v;
+				srcAssignments.push(v);
+			},
+			srcAssignments,
+			crossOrigin: '',
+			preload: '',
+			currentTime: 0,
+			duration: 180,
+			readyState: initialReadyState,
+			error: null,
+			paused: true,
+			ended: false,
+			onloadedmetadata: null,
+			onended: null,
+			onerror: null,
+			onwaiting: null,
+			onstalled: null,
+			onplaying: null,
+			oncanplay: null,
+			play: vi.fn(async () => {
+				el.paused = false;
+			}),
+			pause: vi.fn(() => {
+				el.paused = true;
+			}),
+			removeAttribute: vi.fn((attr: string) => {
+				if (attr === 'src') srcValue = '';
+			}),
+			load: vi.fn()
+		};
+		return el;
+	}
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	});
+
+	it('joins an in-flight prefetchAudioUrl in playAudioUrl with 1 fetch and aborts cleanly on stopCurrentAudio', async () => {
+		const graph = new CenturyAudioGraph();
+		const { ctx, startedSources } = createFakeAudioContext();
+		const internal = graph as unknown as Record<string, unknown>;
+		internal.ctx = ctx;
+		internal.isInitialized = true;
+		internal.programBus = {};
+
+		let resolveFetch!: (value: unknown) => void;
+		const fetchMock = vi.fn(
+			() =>
+				new Promise((resolve) => {
+					resolveFetch = resolve;
+				})
+		);
+		vi.stubGlobal('fetch', fetchMock);
+
+		const url = '/api/tts?date=1926-11-15&station=wcrn&segment=seg-01-id';
+		const prefetchPromise = graph.prefetchAudioUrl(url);
+		const playPromise = graph.playAudioUrl(url);
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+
+		resolveFetch({
+			ok: true,
+			arrayBuffer: async () => new ArrayBuffer(8)
+		});
+
+		const [played] = await Promise.all([playPromise, prefetchPromise]);
+		expect(played).toBe(true);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(startedSources).toHaveLength(1);
+
+		// Verify stopCurrentAudio() aborts playAudioUrl immediately while awaiting an in-flight prefetch
+		let resolveSlowFetch!: (value: unknown) => void;
+		const slowFetchMock = vi.fn(
+			() =>
+				new Promise((resolve) => {
+					resolveSlowFetch = resolve;
+				})
+		);
+		vi.stubGlobal('fetch', slowFetchMock);
+
+		const url2 = '/api/tts?date=1926-11-15&station=wcrn&segment=seg-02-news';
+		const slowPrefetch = graph.prefetchAudioUrl(url2);
+		const abortedPlay = graph.playAudioUrl(url2);
+
+		expect(slowFetchMock).toHaveBeenCalledTimes(1);
+		graph.stopCurrentAudio();
+
+		expect(await abortedPlay).toBe(false);
+		expect(startedSources).toHaveLength(1);
+
+		// Cleanly settle background prefetch
+		resolveSlowFetch({
+			ok: true,
+			arrayBuffer: async () => new ArrayBuffer(8)
+		});
+		await slowPrefetch;
+	});
+
+	it('preloads archive stream without play(), preserves src on transition, applies readyState >= 1 metadata, and clears on stopCurrentAudio', async () => {
+		const graph = new CenturyAudioGraph();
+		const { ctx } = createFakeAudioContext();
+		const streamEl = createFakeStreamElement(2);
+		const internal = graph as unknown as Record<string, unknown>;
+		internal.ctx = ctx;
+		internal.isInitialized = true;
+		internal.programBus = {};
+		internal.streamElement = streamEl;
+
+		const archiveUrl = '/api/archive-audio?id=78_preloaded_disc';
+		graph.preloadStreamUrl(archiveUrl);
+
+		expect(streamEl.preload).toBe('auto');
+		expect(streamEl.src).toBe(archiveUrl);
+		expect(streamEl.srcAssignments).toEqual([archiveUrl]);
+		expect(streamEl.play).not.toHaveBeenCalled();
+
+		const onLoaded = vi.fn();
+		const started = await graph.playStreamUrl(archiveUrl, {
+			startOffsetSec: 25,
+			onLoaded
+		});
+
+		expect(started).toBe(true);
+		expect(streamEl.srcAssignments).toEqual([archiveUrl]);
+		expect(streamEl.removeAttribute).not.toHaveBeenCalled();
+		expect(streamEl.currentTime).toBe(25);
+		expect(onLoaded).toHaveBeenCalledWith(180);
+		expect(streamEl.play).toHaveBeenCalledTimes(1);
+
+		// Normal stopCurrentAudio clears src so background downloads do not leak
+		graph.preloadStreamUrl('/api/archive-audio?id=78_cancelled');
+		graph.stopCurrentAudio();
+		expect(streamEl.removeAttribute).toHaveBeenCalledWith('src');
+		expect(streamEl.src).toBe('');
+	});
+});
+
+describe('RadioStore warmup overlap, intro archive preload, and lazy KFOX-78', () => {
+	function createTtsDayWithArchiveIntro(date = '1926-12-23') {
+		const day = createSampleBroadcastDay(date, 'wcrn');
+		day.segments = day.segments.map((seg, idx) => ({
+			...seg,
+			introAudioUrl:
+				idx === 1 ? `/api/tts?date=${date}&station=wcrn&segment=${seg.id}-intro` : undefined,
+			audio:
+				idx === 1
+					? {
+							sourceType: 'internet_archive' as const,
+							url: '/api/archive-audio?id=78_intro_preload_test',
+							format: 'audio/mpeg',
+							durationSec: 180
+						}
+					: {
+							sourceType: 'tts_blob' as const,
+							url: `/api/tts?date=${date}&station=wcrn&segment=${seg.id}`,
+							format: 'audio/mpeg',
+							durationSec: seg.durationSec
+						}
+		}));
+		return day;
+	}
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+		const audioInternal = radio.audio as unknown as {
+			decodedCache: Map<string, AudioBuffer>;
+			prefetchInFlight: Map<string, Promise<void>>;
+			preloadedStreamUrl: string | null;
+			streamElement: unknown;
+			ctx: unknown;
+			isInitialized: boolean;
+		};
+		audioInternal.decodedCache.clear();
+		audioInternal.prefetchInFlight.clear();
+		audioInternal.preloadedStreamUrl = null;
+		audioInternal.streamElement = null;
+		audioInternal.ctx = null;
+		audioInternal.isInitialized = false;
+
+		radio.power = 'OFF';
+		radio.warmupProgress = 0;
+		radio.isPaused = false;
+		radio.liveMode = true;
+		radio.dayOffset = 0;
+		radio.yearOffset = 100;
+		radio.ttsStatus = 'idle';
+		radio.audioState = 'idle';
+		radio.kfoxPlaylist = [];
+		radio.kfoxIndex = 0;
+		radio.kfoxLoading = false;
+		radio.kfoxError = null;
+		radio.kfoxStreamError = null;
+		radio.setFrequency(710, true);
+		const internal = radio as unknown as {
+			lastTriggeredKey: string | null;
+			loadedDates: Record<string, string | null>;
+			loadedKfoxKey: string | null;
+			warmupTimer: number | null;
+		};
+		if (internal.warmupTimer !== null) {
+			clearTimeout(internal.warmupTimer);
+			internal.warmupTimer = null;
+		}
+		internal.lastTriggeredKey = null;
+		internal.loadedDates = { wcrn: null, wgn: null, '2lo': null };
+		internal.loadedKfoxKey = null;
+	});
+
+	it('overlaps initial TTS prefetch with WARMING_UP and hits decodedCache at 2,400ms with 1 /api/tts fetch', async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal('window', {
+			setTimeout: globalThis.setTimeout.bind(globalThis),
+			clearTimeout: globalThis.clearTimeout.bind(globalThis),
+			setInterval: globalThis.setInterval.bind(globalThis),
+			clearInterval: globalThis.clearInterval.bind(globalThis)
+		});
+
+		const { ctx, startedSources } = createFakeAudioContext();
+		const audioInternal = radio.audio as unknown as Record<string, unknown>;
+		audioInternal.ctx = ctx;
+		audioInternal.isInitialized = true;
+		audioInternal.programBus = {};
+
+		vi.spyOn(radio.audio, 'setPower').mockResolvedValue();
+		vi.spyOn(radio.audio, 'updateTuning').mockImplementation(() => {});
+		const prefetchSpy = vi.spyOn(radio.audio, 'prefetchAudioUrl');
+
+		radio.liveMode = false;
+		radio.setFrequency(710, true);
+		const targetDate = radio.targetCenturyDate;
+		const day = createTtsDayWithArchiveIntro(targetDate);
+		const firstSegUrl = day.segments[0].audio.url;
+
+		const ttsFetches: string[] = [];
+		const fetchMock = vi.fn((url: string) => {
+			if (url.startsWith('/api/broadcast')) {
+				return new Promise((resolve) => {
+					setTimeout(() => {
+						resolve({
+							ok: true,
+							json: async () => day
+						});
+					}, 200);
+				});
+			}
+			if (url.startsWith('/api/tts')) {
+				ttsFetches.push(url);
+				return Promise.resolve({
+					ok: true,
+					arrayBuffer: async () => new ArrayBuffer(8)
+				});
+			}
+			return Promise.resolve({ ok: false, status: 404 });
+		});
+		vi.stubGlobal('fetch', fetchMock);
+
+		await radio.togglePower();
+		expect(radio.power).toBe('WARMING_UP');
+
+		// Advance 200ms so /api/broadcast resolves while still WARMING_UP
+		await vi.advanceTimersByTimeAsync(200);
+		expect(radio.power).toBe('WARMING_UP');
+		expect(prefetchSpy).toHaveBeenCalledWith(firstSegUrl);
+		expect(ttsFetches.filter((u) => u === firstSegUrl)).toHaveLength(1);
+		expect(startedSources).toHaveLength(0);
+
+		// Advance remaining 2,200ms to complete the 2,400ms tube warmup
+		await vi.advanceTimersByTimeAsync(2200);
+		expect(radio.power).toBe('ON');
+		expect(startedSources).toHaveLength(1);
+		// Must have hit decodedCache for the first segment with still only 1 fetch for it
+		expect(ttsFetches.filter((u) => u === firstSegUrl)).toHaveLength(1);
+	});
+
+	it('preloads 78rpm archive stream during announcer intro and transitions without resetting streamElement.src', async () => {
+		const { ctx, startedSources } = createFakeAudioContext();
+		let srcValue = '';
+		const srcAssignments: string[] = [];
+		const fakeStreamEl = {
+			get src() {
+				return srcValue;
+			},
+			set src(v: string) {
+				srcValue = v;
+				srcAssignments.push(v);
+			},
+			crossOrigin: '',
+			preload: '',
+			currentTime: 0,
+			duration: 180,
+			readyState: 2,
+			error: null,
+			paused: true,
+			ended: false,
+			onloadedmetadata: null as (() => void) | null,
+			onended: null as (() => void) | null,
+			onerror: null as (() => void) | null,
+			onwaiting: null as (() => void) | null,
+			onstalled: null as (() => void) | null,
+			onplaying: null as (() => void) | null,
+			oncanplay: null as (() => void) | null,
+			play: vi.fn(async () => {
+				fakeStreamEl.paused = false;
+			}),
+			pause: vi.fn(() => {
+				fakeStreamEl.paused = true;
+			}),
+			removeAttribute: vi.fn((attr: string) => {
+				if (attr === 'src') srcValue = '';
+			}),
+			load: vi.fn()
+		};
+
+		const audioInternal = radio.audio as unknown as Record<string, unknown>;
+		audioInternal.ctx = ctx;
+		audioInternal.isInitialized = true;
+		audioInternal.programBus = {};
+		audioInternal.streamElement = fakeStreamEl;
+
+		vi.spyOn(radio.audio, 'updateTuning').mockImplementation(() => {});
+		vi.spyOn(radio.audio, 'playVinylNeedleDrop').mockImplementation(() => {});
+		vi.spyOn(radio.audio, 'prefetchAudioUrl').mockResolvedValue();
+		const preloadSpy = vi.spyOn(radio.audio, 'preloadStreamUrl');
+		const playStreamSpy = vi.spyOn(radio.audio, 'playStreamUrl');
+
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue({
+				ok: true,
+				arrayBuffer: async () => new ArrayBuffer(8)
+			})
+		);
+
+		const day = createTtsDayWithArchiveIntro('1926-12-23');
+		const internal = radio as unknown as {
+			stationBroadcasts: Record<string, ReturnType<typeof createSampleBroadcastDay>>;
+			lastTriggeredKey: string | null;
+		};
+		internal.stationBroadcasts.wcrn = day;
+		radio.power = 'ON';
+		radio.setFrequency(710, true);
+		internal.lastTriggeredKey = null;
+
+		const archiveSeg = day.segments[1];
+		radio.selectSegment(1);
+
+		await vi.waitFor(() => {
+			expect(radio.audioState).toBe('playing_intro');
+			expect(preloadSpy).toHaveBeenCalledWith(archiveSeg.audio.url);
+		});
+
+		expect(srcAssignments).toEqual([archiveSeg.audio.url]);
+		expect(fakeStreamEl.play).not.toHaveBeenCalled();
+
+		// End the announcer intro -> transitions to playStreamUrl without resetting streamElement.src
+		startedSources[0].onended?.();
+
+		await vi.waitFor(() => {
+			expect(playStreamSpy).toHaveBeenCalledWith(archiveSeg.audio.url, expect.any(Object));
+			expect(radio.audioState).toBe('playing_78rpm');
+		});
+
+		expect(srcAssignments).toEqual([archiveSeg.audio.url]);
+		expect(fakeStreamEl.play).toHaveBeenCalledTimes(1);
+	});
+
+	it('triggers 0 /api/music-stream fetches on WCRN togglePower and shiftDay, and 1 fetch when tuning to KFOX-78', async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal('window', {
+			setTimeout: globalThis.setTimeout.bind(globalThis),
+			clearTimeout: globalThis.clearTimeout.bind(globalThis),
+			setInterval: globalThis.setInterval.bind(globalThis),
+			clearInterval: globalThis.clearInterval.bind(globalThis)
+		});
+
+		vi.spyOn(radio.audio, 'setPower').mockResolvedValue();
+		vi.spyOn(radio.audio, 'updateTuning').mockImplementation(() => {});
+		vi.spyOn(radio.audio, 'playMechanicalDetentClick').mockImplementation(() => {});
+		vi.spyOn(radio.audio, 'stopCurrentAudio').mockImplementation(() => {});
+		vi.spyOn(radio.audio, 'playStreamUrl').mockResolvedValue(true);
+		vi.spyOn(radio.audio, 'playVinylNeedleDrop').mockImplementation(() => {});
+
+		const fetchedUrls: string[] = [];
+		const fetchMock = vi.fn((url: string) => {
+			fetchedUrls.push(url);
+			if (url.startsWith('/api/broadcast')) {
+				return Promise.resolve({
+					ok: true,
+					json: async () => createSampleBroadcastDay(radio.targetCenturyDate, 'wcrn')
+				});
+			}
+			if (url.startsWith('/api/music-stream')) {
+				return Promise.resolve({
+					ok: true,
+					json: async () => ({
+						tracks: [
+							{
+								identifier: '78_lazy_test',
+								title: 'Lazy KFOX Rag',
+								creator: 'Test Band',
+								year: 1926,
+								durationSec: 180,
+								mp3File: 'lazy.mp3',
+								category: 'jazz',
+								moodTags: ['upbeat'],
+								scheduledOffsetSec: 0,
+								audioUrl: '/api/archive-audio?id=78_lazy_test',
+								archiveUrl: 'https://archive.org/details/78_lazy_test'
+							}
+						],
+						totalDurationSec: 180
+					})
+				});
+			}
+			return Promise.resolve({ ok: false, status: 404 });
+		});
+		vi.stubGlobal('fetch', fetchMock);
+
+		radio.setFrequency(710, true);
+		await radio.togglePower();
+		await vi.advanceTimersByTimeAsync(2400);
+		expect(radio.power).toBe('ON');
+
+		radio.shiftDay(-1);
+		await Promise.resolve();
+		await Promise.resolve();
+
+		const musicFetchesBeforeKfox = fetchedUrls.filter((u) => u.startsWith('/api/music-stream'));
+		expect(musicFetchesBeforeKfox).toHaveLength(0);
+
+		const kfoxStation = radio.stations.find((s) => s.programMode === 'music_78')!;
+		const expectedDate = radio.targetCenturyDate;
+		radio.tuneToStation(kfoxStation);
+		await Promise.resolve();
+		await Promise.resolve();
+
+		const musicFetchesAfterKfox = fetchedUrls.filter((u) => u.startsWith('/api/music-stream'));
+		expect(musicFetchesAfterKfox).toHaveLength(1);
+		expect(musicFetchesAfterKfox[0]).toContain(`date=${encodeURIComponent(expectedDate)}`);
+	});
+});

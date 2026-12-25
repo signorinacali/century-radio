@@ -102,6 +102,7 @@ export class CenturyAudioGraph {
 	private streamElement: HTMLAudioElement | null = null;
 	private streamMediaSource: MediaElementAudioSourceNode | null = null;
 	private isStreamActive = false;
+	private preloadedStreamUrl: string | null = null;
 	private streamStallTimer: ReturnType<typeof setTimeout> | null = null;
 
 	// Auxiliary station generators (Morse CW + Arlington NAA 1 Hz Time Signal)
@@ -676,7 +677,7 @@ export class CenturyAudioGraph {
 		el.oncanplay = null;
 	}
 
-	stopCurrentAudio(): void {
+	stopCurrentAudio(preserveStreamUrl?: string): void {
 		this.playbackToken++;
 		this.isStreamActive = false;
 		this.clearStreamStallTimer();
@@ -703,9 +704,55 @@ export class CenturyAudioGraph {
 		if (this.streamElement) {
 			this.clearStreamElementHandlers(this.streamElement);
 			this.streamElement.pause();
-			this.streamElement.removeAttribute('src');
-			this.streamElement.load();
+			const shouldPreserve =
+				Boolean(preserveStreamUrl) &&
+				this.preloadedStreamUrl === preserveStreamUrl &&
+				Boolean(this.streamElement.src);
+			if (!shouldPreserve) {
+				this.preloadedStreamUrl = null;
+				this.streamElement.removeAttribute('src');
+				this.streamElement.load();
+			}
 		}
+	}
+
+	private ensureStreamElement(): HTMLAudioElement | null {
+		if (!this.ctx || !this.isInitialized) return null;
+		if (!this.streamElement) {
+			this.streamElement = new Audio();
+			this.streamElement.crossOrigin = 'anonymous';
+			this.streamElement.preload = 'auto';
+			this.streamMediaSource = this.ctx.createMediaElementSource(this.streamElement);
+			this.streamMediaSource.connect(this.programBus);
+		}
+		return this.streamElement;
+	}
+
+	preloadStreamUrl(url: string): void {
+		if (!this.ctx || !this.isInitialized || !url || this.isStreamActive) return;
+		const el = this.ensureStreamElement();
+		if (!el) return;
+		if (this.preloadedStreamUrl === url && el.src && !el.error) return;
+
+		this.clearStreamElementHandlers(el);
+		el.pause();
+		el.preload = 'auto';
+		el.src = url;
+		this.preloadedStreamUrl = url;
+	}
+
+	private awaitWithAbort(promise: Promise<void>, signal: AbortSignal): Promise<void> {
+		if (signal.aborted) return Promise.resolve();
+		return new Promise<void>((resolve) => {
+			const onAbort = () => {
+				resolve();
+			};
+			signal.addEventListener('abort', onAbort, { once: true });
+			void promise.finally(() => {
+				signal.removeEventListener('abort', onAbort);
+				resolve();
+			});
+		});
 	}
 
 	async prefetchAudioUrl(url: string): Promise<void> {
@@ -745,27 +792,43 @@ export class CenturyAudioGraph {
 
 	async playStreamUrl(url: string, opts: AudioPlayOptions = {}): Promise<boolean> {
 		if (!this.ctx || !this.isInitialized) return false;
-		this.stopCurrentAudio();
+		const reusePreloaded =
+			this.preloadedStreamUrl === url &&
+			Boolean(this.streamElement?.src) &&
+			!this.streamElement?.error;
+		this.stopCurrentAudio(reusePreloaded ? url : undefined);
 		const token = this.playbackToken;
 
 		try {
-			if (!this.streamElement) {
-				this.streamElement = new Audio();
-				this.streamElement.crossOrigin = 'anonymous';
-				this.streamElement.preload = 'auto';
-				this.streamMediaSource = this.ctx.createMediaElementSource(this.streamElement);
-				this.streamMediaSource.connect(this.programBus);
-			}
+			const el = this.ensureStreamElement();
+			if (!el) return false;
 
-			const el = this.streamElement;
+			this.preloadedStreamUrl = null;
 			this.isStreamActive = true;
 			let errorReported = false;
+			let metadataApplied = false;
+
+			const applyLoadedMetadata = () => {
+				if (metadataApplied || token !== this.playbackToken) return;
+				const dur = Number.isFinite(el.duration) ? el.duration : 0;
+				if (dur <= 0) return;
+				metadataApplied = true;
+				if (opts.startOffsetSec && opts.startOffsetSec > 1 && dur > opts.startOffsetSec + 3) {
+					try {
+						el.currentTime = opts.startOffsetSec;
+					} catch {
+						// Ignore seek error before ready
+					}
+				}
+				opts.onLoaded?.(dur);
+			};
 
 			const reportStreamError = (reason: StreamErrorReason) => {
 				if (errorReported || token !== this.playbackToken) return;
 				errorReported = true;
 				this.clearStreamStallTimer();
 				this.isStreamActive = false;
+				this.preloadedStreamUrl = null;
 				this.clearStreamElementHandlers(el);
 				el.pause();
 				el.removeAttribute('src');
@@ -796,20 +859,7 @@ export class CenturyAudioGraph {
 				opts.onBufferingChange?.(false);
 			};
 
-			el.onloadedmetadata = () => {
-				if (token !== this.playbackToken) return;
-				const dur = Number.isFinite(el.duration) ? el.duration : 0;
-				if (opts.startOffsetSec && opts.startOffsetSec > 1 && dur > opts.startOffsetSec + 3) {
-					try {
-						el.currentTime = opts.startOffsetSec;
-					} catch {
-						// Ignore seek error before ready
-					}
-				}
-				if (dur > 0) {
-					opts.onLoaded?.(dur);
-				}
-			};
+			el.onloadedmetadata = applyLoadedMetadata;
 
 			el.onwaiting = handleBufferingStart;
 			el.onstalled = handleBufferingStart;
@@ -828,7 +878,11 @@ export class CenturyAudioGraph {
 				reportStreamError('error');
 			};
 
-			el.src = url;
+			if (!reusePreloaded) {
+				el.src = url;
+			} else if ((el.readyState ?? 0) >= 1) {
+				applyLoadedMetadata();
+			}
 			await el.play();
 			return token === this.playbackToken && this.isStreamActive;
 		} catch {
@@ -850,6 +904,14 @@ export class CenturyAudioGraph {
 
 		try {
 			let audioBuffer = this.decodedCache.get(url);
+			if (!audioBuffer) {
+				const inFlight = this.prefetchInFlight.get(url);
+				if (inFlight) {
+					await this.awaitWithAbort(inFlight, controller.signal);
+					if (controller.signal.aborted || !this.ctx || token !== this.playbackToken) return false;
+					audioBuffer = this.decodedCache.get(url);
+				}
+			}
 			if (!audioBuffer) {
 				const res = await fetch(url, { signal: controller.signal });
 				if (!res.ok) {
