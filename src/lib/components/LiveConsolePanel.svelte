@@ -16,7 +16,14 @@
 		radio.power === 'ON' && isBroadcastLocked && radio.ttsStatus === 'fallback'
 	);
 
-	let supportsBrowserSpeech = $state(true);
+	function detectBrowserSpeechSupport(): boolean {
+		return (
+			typeof window === 'undefined' ||
+			('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined')
+		);
+	}
+
+	let supportsBrowserSpeech = $state(detectBrowserSpeechSupport());
 	$effect(() => {
 		supportsBrowserSpeech =
 			typeof window !== 'undefined' &&
@@ -493,28 +500,17 @@
 					>
 						Retry Voice
 					</button>
-					{#if supportsBrowserSpeech}
-						<button
-							type="button"
-							onclick={() => radio.toggleVoiceNarration()}
-							aria-pressed={radio.voiceNarration}
-							class="century-control century-tap rounded-sm border px-3 py-1.5 font-mono text-[11px] font-semibold {radio.voiceNarration
-								? 'border-[var(--cr-accent)] bg-[var(--cr-panel)] text-[var(--cr-text)] hover:bg-[var(--cr-dial-face)]'
-								: 'border-[var(--cr-accent)]/50 bg-[var(--cr-dial-face)] text-[var(--cr-accent)] hover:border-[var(--cr-accent)] hover:bg-[var(--cr-panel)]'}"
-						>
-							{radio.voiceNarration ? 'Stop Browser Voice' : 'Use Browser Voice'}
-						</button>
-					{:else}
-						<button
-							type="button"
-							disabled
-							aria-disabled="true"
-							title="Browser speech synthesis is not supported in this browser"
-							class="century-control rounded-sm border border-[var(--cr-border)] bg-[var(--cr-panel)] px-3 py-1.5 font-mono text-[11px] font-medium text-[var(--cr-muted)] opacity-60 cursor-not-allowed"
-						>
-							Use Browser Voice
-						</button>
-					{/if}
+					<ToggleButton
+						label="Browser Voice"
+						pressed={supportsBrowserSpeech ? radio.voiceNarration : false}
+						disabled={!supportsBrowserSpeech}
+						title={!supportsBrowserSpeech
+							? 'Browser speech synthesis is not supported in this browser'
+							: undefined}
+						onclick={() => radio.toggleVoiceNarration()}
+						inactiveClass="border-[var(--cr-accent)]/50 bg-[var(--cr-dial-face)] text-[var(--cr-accent)] hover:border-[var(--cr-accent)] hover:bg-[var(--cr-panel)]"
+						class="px-3 py-1.5 text-[11px]"
+					/>
 				</div>
 			</div>
 		{/if}
