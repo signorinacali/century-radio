@@ -289,6 +289,10 @@ progress.century-progress {
 	}
 }
 
+[data-reduce-motion="true"] progress.century-progress {
+	--progress-bar-indeterminate-animation-duration: 10s;
+}
+
 progress.century-progress::-webkit-progress-bar {
 	background: transparent;
 }
@@ -482,4 +486,12 @@ details.century-accordion-item:not([open])::details-content {
 		animation-duration: 0.01ms !important;
 		transition-duration: 0.01ms !important;
 	}
+}
+
+[data-reduce-motion="true"],
+[data-reduce-motion="true"] *,
+[data-reduce-motion="true"] *::before,
+[data-reduce-motion="true"] *::after {
+	animation-duration: 0.01ms !important;
+	transition-duration: 0.01ms !important;
 }

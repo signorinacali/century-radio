@@ -14,6 +14,10 @@ import type {
 	StationId,
 	StationPreset
 } from '$lib/types/broadcast';
+import {
+	computeShouldAnimateTelemetry,
+	motionPreference
+} from './motionPreference.svelte';
 
 export type PowerState = 'OFF' | 'WARMING_UP' | 'ON';
 export type AudioPlaybackState =
@@ -176,6 +180,14 @@ class RadioStore {
 		return (
 			this.signalLock.nearestStation !== null &&
 			this.signalLock.signalStrength >= SIGNAL_LOCK_THRESHOLD
+		);
+	}
+
+	get shouldAnimateTelemetry(): boolean {
+		return computeShouldAnimateTelemetry(
+			this.power,
+			this.isPaused,
+			motionPreference.isReducedMotion
 		);
 	}
 
@@ -778,7 +790,10 @@ class RadioStore {
 		const totalSec = Math.floor(nowMs / 1000);
 		const ms = ((nowMs % 1000) + 1000) % 1000;
 		const utcSec = ((totalSec % 60) + 60) % 60;
-		const pulseActive = utcSec !== 29 && utcSec < 55 && ms < 160;
+		const pulseActive =
+			!motionPreference.isReducedMotion && !this.isPaused
+				? utcSec !== 29 && utcSec < 55 && ms < 160
+				: false;
 		if (pulseActive !== this.naaPulseActive) {
 			this.naaPulseActive = pulseActive;
 		}

@@ -4,8 +4,8 @@
 	let needleAngle = $state(-42); // -42 deg (quiet) to +38 deg (peak)
 
 	$effect(() => {
-		if (radio.power === 'OFF') {
-			needleAngle = -42;
+		if (!radio.shouldAnimateTelemetry) {
+			needleAngle = radio.power !== 'ON' || radio.isPaused ? -42 : -18;
 			return;
 		}
 
