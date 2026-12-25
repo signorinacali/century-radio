@@ -15,15 +15,11 @@ export const ENGLISH_MONTH_NAMES = [
 	'December'
 ] as const;
 
-export async function fetchCachedWikitext(
+export async function fetchWikitext(
 	pageTitle: string,
-	cacheKey: string,
 	lang = 'en',
 	timeoutMs = 6000
 ): Promise<string | null> {
-	const cached = await getCachedJson<{ wikitext: string }>(cacheKey);
-	if (cached?.wikitext) return cached.wikitext;
-
 	const url = `https://${lang}.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(
 		pageTitle
 	)}&prop=wikitext&format=json`;
@@ -43,10 +39,23 @@ export async function fetchCachedWikitext(
 		};
 		if (data.error) return null;
 		const wikitext = data.parse?.wikitext?.['*'];
-		if (!wikitext) return null;
-		await setCachedJson(cacheKey, { wikitext });
-		return wikitext;
+		return wikitext || null;
 	} catch {
 		return null;
 	}
+}
+
+export async function fetchCachedWikitext(
+	pageTitle: string,
+	cacheKey: string,
+	lang = 'en',
+	timeoutMs = 6000
+): Promise<string | null> {
+	const cached = await getCachedJson<{ wikitext: string }>(cacheKey);
+	if (cached?.wikitext) return cached.wikitext;
+
+	const wikitext = await fetchWikitext(pageTitle, lang, timeoutMs);
+	if (!wikitext) return null;
+	await setCachedJson(cacheKey, { wikitext });
+	return wikitext;
 }
