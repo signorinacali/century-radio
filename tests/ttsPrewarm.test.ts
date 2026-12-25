@@ -17,6 +17,13 @@ const blobMocks = vi.hoisted(() => {
 	};
 });
 
+const ttsSpies = vi.hoisted(() => ({
+	setCachedAudio: null as null | ReturnType<typeof vi.fn>,
+	synthesizeDeepgramSpeech: null as null | ReturnType<typeof vi.fn>,
+	synthesizeBroadcastScript: null as null | ReturnType<typeof vi.fn>,
+	real: {} as Record<string, (...args: unknown[]) => unknown>
+}));
+
 vi.mock('@vercel/blob', () => ({
 	BlobNotFoundError: blobMocks.BlobNotFoundError,
 	get: blobMocks.get,
@@ -24,6 +31,29 @@ vi.mock('@vercel/blob', () => ({
 	list: blobMocks.list,
 	put: blobMocks.put
 }));
+
+vi.mock('../src/lib/server/cache/blobCache', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('../src/lib/server/cache/blobCache')>();
+	ttsSpies.real.setCachedAudio = actual.setCachedAudio as (...args: unknown[]) => unknown;
+	ttsSpies.setCachedAudio = vi.fn(actual.setCachedAudio);
+	return {
+		...actual,
+		setCachedAudio: ttsSpies.setCachedAudio
+	};
+});
+
+vi.mock('../src/lib/server/tts/deepgram', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('../src/lib/server/tts/deepgram')>();
+	ttsSpies.real.synthesizeDeepgramSpeech = actual.synthesizeDeepgramSpeech as (...args: unknown[]) => unknown;
+	ttsSpies.real.synthesizeBroadcastScript = actual.synthesizeBroadcastScript as (...args: unknown[]) => unknown;
+	ttsSpies.synthesizeDeepgramSpeech = vi.fn(actual.synthesizeDeepgramSpeech);
+	ttsSpies.synthesizeBroadcastScript = vi.fn(actual.synthesizeBroadcastScript);
+	return {
+		...actual,
+		synthesizeDeepgramSpeech: ttsSpies.synthesizeDeepgramSpeech,
+		synthesizeBroadcastScript: ttsSpies.synthesizeBroadcastScript
+	};
+});
 
 import { buildBroadcastCacheKey } from '../src/lib/server/broadcastService';
 import {
@@ -472,5 +502,145 @@ describe('TTS segment and Blob key validation', () => {
 		expect(blobMocks.get).not.toHaveBeenCalled();
 		expect(blobMocks.head).not.toHaveBeenCalled();
 		expect(blobMocks.put).not.toHaveBeenCalled();
+	});
+});
+
+describe('TTS in-process coalescing', () => {
+	beforeEach(() => {
+		clearMemoryCaches();
+		blobMocks.get.mockReset().mockResolvedValue(null);
+		blobMocks.head.mockReset();
+		blobMocks.list.mockReset();
+		blobMocks.put.mockReset().mockResolvedValue(undefined);
+		ttsSpies.setCachedAudio!.mockReset().mockImplementation(ttsSpies.real.setCachedAudio);
+		ttsSpies.synthesizeDeepgramSpeech!
+			.mockReset()
+			.mockImplementation(ttsSpies.real.synthesizeDeepgramSpeech);
+		ttsSpies.synthesizeBroadcastScript!
+			.mockReset()
+			.mockImplementation(ttsSpies.real.synthesizeBroadcastScript);
+	});
+
+	afterEach(() => {
+		process.env.BLOB_READ_WRITE_TOKEN = '';
+		vi.restoreAllMocks();
+	});
+
+	it('coalesces K=5 concurrent cold resolveTtsAudio calls into 1 Blob lookup, 1 synthesis, and 1 Blob write', async () => {
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-token-coalesce';
+		const day = buildDeterministicBroadcast('1926-07-19', sampleFacts, 'wcrn');
+		const firstMain = listTtsRequestsForDay(day).find((r) => r.part === 'main')!;
+		const synthesizedBytes = new Uint8Array([0x49, 0x44, 0x33, 0x04, 0xaa, 0xbb]);
+
+		let releaseSynth!: (bytes: Uint8Array) => void;
+		ttsSpies.synthesizeBroadcastScript!.mockImplementation(
+			() =>
+				new Promise<Uint8Array>((resolve) => {
+					releaseSynth = resolve;
+				})
+		);
+
+		const K = 5;
+		const pending = Array.from({ length: K }, () => resolveTtsAudio(firstMain, { day }));
+
+		// Wait a microtask tick so the first caller enters synthesis and callers 2..5 attach to inFlightTts
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(ttsSpies.synthesizeBroadcastScript).toHaveBeenCalledTimes(1);
+
+		releaseSynth(synthesizedBytes);
+		const results = await Promise.all(pending);
+
+		expect(blobMocks.get).toHaveBeenCalledTimes(1);
+		expect(ttsSpies.synthesizeBroadcastScript).toHaveBeenCalledTimes(1);
+		expect(ttsSpies.setCachedAudio).toHaveBeenCalledTimes(1);
+		expect(blobMocks.put).toHaveBeenCalledTimes(1);
+
+		for (const res of results) {
+			expect(res.ok).toBe(true);
+			if (res.ok) {
+				expect(res.fromCache).toBe(false);
+				expect(res.bytes).toBeDefined();
+				expect(Array.from(res.bytes!)).toEqual(Array.from(synthesizedBytes));
+			}
+		}
+
+		console.info(
+			'[benchmark:tts-coalescing]',
+			JSON.stringify({
+				concurrentRequests: K,
+				before: { blobLookups: K, deepgramCalls: K, blobWrites: K },
+				after: {
+					blobLookups: blobMocks.get.mock.calls.length,
+					deepgramCalls: ttsSpies.synthesizeBroadcastScript!.mock.calls.length,
+					blobWrites: blobMocks.put.mock.calls.length
+				}
+			})
+		);
+	});
+
+	it('clears inFlightTts after a failed 503 synthesis so subsequent calls retry and succeed', async () => {
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-token-retry';
+		const day = buildDeterministicBroadcast('1926-07-19', sampleFacts, 'wcrn');
+		const firstMain = listTtsRequestsForDay(day).find((r) => r.part === 'main')!;
+
+		ttsSpies.synthesizeBroadcastScript!.mockRejectedValueOnce(new Error('Deepgram 429 rate limited'));
+
+		const [firstA, firstB] = await Promise.all([
+			resolveTtsAudio(firstMain, { day }),
+			resolveTtsAudio(firstMain, { day })
+		]);
+
+		expect(firstA).toEqual({ ok: false, status: 503, error: 'Deepgram 429 rate limited' });
+		expect(firstB).toEqual({ ok: false, status: 503, error: 'Deepgram 429 rate limited' });
+		expect(ttsSpies.synthesizeBroadcastScript).toHaveBeenCalledTimes(1);
+		expect(ttsSpies.setCachedAudio).not.toHaveBeenCalled();
+
+		// Retry after failure must not return a stale in-flight failure
+		const recoveredBytes = new Uint8Array([0xff, 0xfb, 0x90, 0x64]);
+		ttsSpies.synthesizeBroadcastScript!.mockResolvedValueOnce(recoveredBytes);
+
+		const retry = await resolveTtsAudio(firstMain, { day });
+		expect(retry.ok).toBe(true);
+		if (retry.ok) {
+			expect(retry.fromCache).toBe(false);
+			expect(Array.from(retry.bytes!)).toEqual(Array.from(recoveredBytes));
+		}
+		expect(ttsSpies.synthesizeBroadcastScript).toHaveBeenCalledTimes(2);
+		expect(ttsSpies.setCachedAudio).toHaveBeenCalledTimes(1);
+	});
+
+	it('tees shared Blob streams so concurrent warm-cache callers each receive an unlocked stream', async () => {
+		process.env.BLOB_READ_WRITE_TOKEN = 'test-token-stream-coalesce';
+		const audioBytes = new Uint8Array([0x49, 0x44, 0x33, 0x05, 0x06]);
+		let releaseBlobGet!: (value: { statusCode: number; stream: ReadableStream<Uint8Array> }) => void;
+		blobMocks.get.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					releaseBlobGet = resolve;
+				})
+		);
+
+		const req = {
+			date: '1926-07-23',
+			stationId: 'wcrn' as const,
+			segmentId: 'seg-01-id',
+			part: 'main' as const
+		};
+
+		const pending = [resolveTtsAudio(req), resolveTtsAudio(req), resolveTtsAudio(req)];
+		releaseBlobGet({ statusCode: 200, ...mockBlobStream(audioBytes) });
+
+		const results = await Promise.all(pending);
+		expect(blobMocks.get).toHaveBeenCalledTimes(1);
+
+		for (const res of results) {
+			expect(res.ok).toBe(true);
+			if (res.ok) {
+				expect(res.fromCache).toBe(true);
+				expect(res.stream).toBeDefined();
+				const body = new Uint8Array(await new Response(res.stream).arrayBuffer());
+				expect(Array.from(body)).toEqual(Array.from(audioBytes));
+			}
+		}
 	});
 });

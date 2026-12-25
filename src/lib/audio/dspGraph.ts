@@ -840,6 +840,18 @@ export class CenturyAudioGraph {
 		}
 	}
 
+	private awaitWithAbort(promise: Promise<void>, signal: AbortSignal): Promise<void> {
+		if (signal.aborted) return Promise.resolve();
+		return new Promise<void>((resolve) => {
+			const onDone = () => {
+				signal.removeEventListener('abort', onDone);
+				resolve();
+			};
+			signal.addEventListener('abort', onDone, { once: true });
+			promise.then(onDone, onDone);
+		});
+	}
+
 	async playAudioUrl(url: string, opts: AudioPlayOptions = {}): Promise<boolean> {
 		if (!this.ctx || !this.isInitialized) return false;
 		this.stopCurrentAudio();
@@ -850,6 +862,15 @@ export class CenturyAudioGraph {
 
 		try {
 			let audioBuffer = this.decodedCache.get(url);
+			if (!audioBuffer) {
+				const inflight = this.prefetchInFlight.get(url);
+				if (inflight) {
+					await this.awaitWithAbort(inflight, controller.signal);
+					if (controller.signal.aborted || !this.ctx || token !== this.playbackToken) return false;
+					audioBuffer = this.decodedCache.get(url);
+				}
+			}
+
 			if (!audioBuffer) {
 				const res = await fetch(url, { signal: controller.signal });
 				if (!res.ok) {
