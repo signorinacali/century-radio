@@ -10,9 +10,10 @@
 		VERNIER_SCALE_TICKS
 	} from '$lib/utils/dialLayout';
 	import AnalogVuMeter from './AnalogVuMeter.svelte';
+	import ClippingCard from './ClippingCard.svelte';
+	import DateNavigator from './DateNavigator.svelte';
 	import LiveConsolePanel from './LiveConsolePanel.svelte';
 	import PhosphorOscilloscope from './PhosphorOscilloscope.svelte';
-	import ExternalLinkIcon from './controls/ExternalLinkIcon.svelte';
 	import HistoricalDateControl from './controls/HistoricalDateControl.svelte';
 	import PowerWarmupControl from './controls/PowerWarmupControl.svelte';
 	import StationPresetStrip from './controls/StationPresetStrip.svelte';
@@ -266,7 +267,9 @@
 		</div>
 
 		<div class="flex flex-col justify-between rounded-lg border border-[var(--cr-border)] bg-[var(--cr-panel)] p-4 lg:col-span-5">
-			<HistoricalDateControl variant="lab" idPrefix="braun" />
+			<DateNavigator variant="lab" idPrefix="braun">
+				<HistoricalDateControl variant="lab" section="landmark" />
+			</DateNavigator>
 		</div>
 	</div>
 
@@ -283,25 +286,7 @@
 			</summary>
 			<div class="century-scroll mt-3 max-h-72 space-y-2.5 overflow-y-auto pr-1">
 				{#each radio.broadcastDay.clippings as clip}
-					<article class="rounded-sm border border-[var(--cr-border)] bg-[var(--cr-dial-face)] p-3.5">
-						<div class="flex items-center justify-between gap-2 font-mono text-[10px] text-[var(--cr-muted)] uppercase">
-							<span>{clip.masthead}</span>
-							<span>{clip.date}</span>
-						</div>
-						<h4 class="font-editorial mt-1 text-base font-semibold text-[var(--cr-text)]">{clip.headline}</h4>
-						<p class="font-editorial mt-1 text-sm leading-relaxed text-[var(--cr-muted)]">{clip.summary}</p>
-						{#if clip.url}
-							<a
-								href={clip.url}
-								target="_blank"
-								rel="noreferrer"
-								class="century-tap mt-2 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-[var(--cr-accent)] underline underline-offset-2"
-							>
-								<span>Inspect Original Dispatch</span>
-								<ExternalLinkIcon />
-							</a>
-						{/if}
-					</article>
+					<ClippingCard variant="lab" {clip} />
 				{/each}
 			</div>
 		</details>
