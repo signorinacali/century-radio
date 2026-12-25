@@ -110,7 +110,18 @@ const CURATED_1920S_BACKSTOP: IngestedFact[] = [
 	}
 ];
 
-export async function ingestHistoricalFacts(isoDate: string): Promise<IngestedFact[]> {
+const inFlightIngestions = new Map<string, Promise<IngestedFact[]>>();
+
+function cloneIngestedFacts(facts: IngestedFact[]): IngestedFact[] {
+	return facts.map((f) => ({
+		...f,
+		source: { ...f.source },
+		...(f.relatedEntities ? { relatedEntities: [...f.relatedEntities] } : {}),
+		...(f.pressCitations ? { pressCitations: f.pressCitations.map((c) => ({ ...c })) } : {})
+	}));
+}
+
+async function runIngestHistoricalFacts(isoDate: string): Promise<IngestedFact[]> {
 	const [chronicleFacts, onThisDayFacts, yearContextFacts, europeanFacts] = await Promise.all([
 		fetchWikiChronicle(isoDate).catch(() => []),
 		fetchWikimediaOnThisDay(isoDate).catch(() => []),
@@ -185,4 +196,16 @@ export async function ingestHistoricalFacts(isoDate: string): Promise<IngestedFa
 	// slice — they enrich the LLM prompt even though the deterministic fallback
 	// only consumes the first few English-first facts.
 	return result.slice(0, 30);
+}
+
+export async function ingestHistoricalFacts(isoDate: string): Promise<IngestedFact[]> {
+	let job = inFlightIngestions.get(isoDate);
+	if (!job) {
+		job = runIngestHistoricalFacts(isoDate).finally(() => {
+			inFlightIngestions.delete(isoDate);
+		});
+		inFlightIngestions.set(isoDate, job);
+	}
+	const facts = await job;
+	return cloneIngestedFacts(facts);
 }

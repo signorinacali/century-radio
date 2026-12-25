@@ -1,4 +1,4 @@
-import { getCachedJson, setCachedJson } from '$lib/server/cache/blobCache';
+import { getOrLoadCachedJson } from '$lib/server/cache/blobCache';
 import { ENGLISH_MONTH_NAMES, fetchCachedWikitext } from './mediaWikiClient';
 import { inferCategoryFromText, type IngestedFact, type PressCitation } from './wikimedia';
 
@@ -316,28 +316,28 @@ async function fetchWikiSummary(title: string): Promise<string | null> {
 	if (!slug) return null;
 
 	const cacheKey = `wiki-summary/${slug.toLowerCase()}.json`;
-	const cached = await getCachedJson<{ extract: string }>(cacheKey);
-	if (cached?.extract) return cached.extract;
+	const result = await getOrLoadCachedJson<{ extract: string }>(cacheKey, async () => {
+		const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.trim().replace(/ /g, '_'))}`;
+		try {
+			const res = await fetch(url, {
+				headers: {
+					'User-Agent': 'CenturyRadio/1.0 (https://century-radio.vercel.app)',
+					Accept: 'application/json'
+				},
+				signal: AbortSignal.timeout(2500)
+			});
+			if (!res.ok) return null;
+			const data = (await res.json()) as { extract?: string; type?: string };
+			if (!data.extract || data.type === 'disambiguation') return null;
+			const cleanExtract = data.extract.replace(/\s+/g, ' ').trim();
+			if (cleanExtract.length < 40) return null;
+			return { extract: cleanExtract };
+		} catch {
+			return null;
+		}
+	});
 
-	const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.trim().replace(/ /g, '_'))}`;
-	try {
-		const res = await fetch(url, {
-			headers: {
-				'User-Agent': 'CenturyRadio/1.0 (https://century-radio.vercel.app)',
-				Accept: 'application/json'
-			},
-			signal: AbortSignal.timeout(2500)
-		});
-		if (!res.ok) return null;
-		const data = (await res.json()) as { extract?: string; type?: string };
-		if (!data.extract || data.type === 'disambiguation') return null;
-		const cleanExtract = data.extract.replace(/\s+/g, ' ').trim();
-		if (cleanExtract.length < 40) return null;
-		await setCachedJson(cacheKey, { extract: cleanExtract });
-		return cleanExtract;
-	} catch {
-		return null;
-	}
+	return result?.extract ?? null;
 }
 
 export async function fetchWikiChronicle(isoDate: string): Promise<IngestedFact[]> {

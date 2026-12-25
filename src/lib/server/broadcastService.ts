@@ -41,10 +41,6 @@ export async function getOrCreateBroadcastDay(
 ): Promise<BroadcastDay> {
 	const station = normalizeStationId(stationId);
 	const cacheKey = buildBroadcastCacheKey(isoDate, station);
-	const cached = await getCachedJson<BroadcastDay>(cacheKey);
-	if (cached) {
-		return cached;
-	}
 
 	const existing = inFlightBroadcasts.get(cacheKey);
 	if (existing) {
@@ -52,6 +48,11 @@ export async function getOrCreateBroadcastDay(
 	}
 
 	const job = (async () => {
+		const cached = await getCachedJson<BroadcastDay>(cacheKey);
+		if (cached) {
+			return cached;
+		}
+
 		const facts = await ingestHistoricalFacts(isoDate);
 		const broadcast = await generateBroadcastDay(isoDate, facts, station);
 		await setCachedJson(cacheKey, broadcast);
