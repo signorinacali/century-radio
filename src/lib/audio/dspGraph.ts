@@ -20,6 +20,11 @@ export interface PlaybackProgress {
 	isPlaying: boolean;
 }
 
+export interface TelemetrySnapshot {
+	samples: Float32Array | null;
+	rms: number;
+}
+
 function createAsymmetricTubeCurve(drive = 2.2, asymmetry = 0.15, samples = 2048): Float32Array<ArrayBuffer> {
 	const buffer = new ArrayBuffer(samples * 4);
 	const curve = new Float32Array(buffer);
@@ -79,6 +84,10 @@ export class CenturyAudioGraph {
 		currentTime: 0,
 		duration: 0,
 		isPlaying: false
+	};
+	private readonly telemetrySnapshotScratch: TelemetrySnapshot = {
+		samples: null,
+		rms: 0
 	};
 	private isInitialized = false;
 	private isPoweredOn = false;
@@ -485,6 +494,26 @@ export class CenturyAudioGraph {
 		osc.stop(now + dur + 0.02);
 	}
 
+	private computeRms(data: Float32Array): number {
+		let sum = 0;
+		for (let i = 0; i < data.length; i += 4) {
+			sum += data[i] * data[i];
+		}
+		return Math.min(1, Math.sqrt(sum / (data.length / 4)) * 3.2);
+	}
+
+	sampleTelemetry(): TelemetrySnapshot {
+		if (!this.analyser || !this.timeDomainScratch) {
+			this.telemetrySnapshotScratch.samples = null;
+			this.telemetrySnapshotScratch.rms = 0;
+			return this.telemetrySnapshotScratch;
+		}
+		this.analyser.getFloatTimeDomainData(this.timeDomainScratch);
+		this.telemetrySnapshotScratch.samples = this.timeDomainScratch;
+		this.telemetrySnapshotScratch.rms = this.computeRms(this.timeDomainScratch);
+		return this.telemetrySnapshotScratch;
+	}
+
 	getTimeDomainData(): Float32Array | null {
 		if (!this.analyser || !this.timeDomainScratch) return null;
 		this.analyser.getFloatTimeDomainData(this.timeDomainScratch);
@@ -494,11 +523,7 @@ export class CenturyAudioGraph {
 	getRmsLevel(): number {
 		const data = this.getTimeDomainData();
 		if (!data) return 0;
-		let sum = 0;
-		for (let i = 0; i < data.length; i += 4) {
-			sum += data[i] * data[i];
-		}
-		return Math.min(1, Math.sqrt(sum / (data.length / 4)) * 3.2);
+		return this.computeRms(data);
 	}
 
 	getPlaybackProgress(): PlaybackProgress | null {

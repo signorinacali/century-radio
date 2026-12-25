@@ -12,7 +12,7 @@
 		const isPowered = radio.power !== 'OFF';
 		const currentVariant = variant;
 
-		const drawFrame = (solidClear: boolean) => {
+		const drawFrame = (solidClear: boolean, samples: Float32Array | null) => {
 			const width = canvasEl.width;
 			const height = canvasEl.height;
 
@@ -37,8 +37,6 @@
 			ctx.lineTo(width / 2, height);
 			ctx.stroke();
 
-			const samples = isPowered ? radio.audio.getTimeDomainData() : null;
-
 			ctx.strokeStyle =
 				currentVariant === 'phosphor'
 					? `rgba(74, 222, 128, ${0.35 + radio.warmupProgress * 0.65})`
@@ -62,18 +60,13 @@
 		};
 
 		if (!isPowered) {
-			drawFrame(true);
+			drawFrame(true, null);
 			return;
 		}
 
-		let rafId = 0;
-		const tick = () => {
-			drawFrame(false);
-			rafId = requestAnimationFrame(tick);
-		};
-
-		rafId = requestAnimationFrame(tick);
-		return () => cancelAnimationFrame(rafId);
+		return radio.subscribeTelemetry((snapshot) => {
+			drawFrame(false, snapshot.samples);
+		});
 	});
 </script>
 

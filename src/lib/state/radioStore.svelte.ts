@@ -1,4 +1,5 @@
 import { CenturyAudioGraph, type StreamErrorReason } from '$lib/audio/dspGraph';
+import { TelemetryScheduler, type TelemetryListener } from './telemetryScheduler';
 import { computeCenturyDate, createSampleBroadcastDay } from '$lib/data/sampleBroadcast';
 import {
 	computeSignalLock,
@@ -93,10 +94,16 @@ class RadioStore {
 
 	readonly audio = new CenturyAudioGraph();
 	readonly dial = new DialPhysicsController(710, DEFAULT_STATIONS);
+	readonly telemetry = new TelemetryScheduler(
+		() => this.audio.sampleTelemetry(),
+		() => this.power !== 'OFF'
+	);
 
 	private rafId: number | null = null;
-	private chronometerTimer: number | null = null;
+	private secondTimer: ReturnType<typeof setTimeout> | null = null;
+	private naaPulseTimer: ReturnType<typeof setTimeout> | null = null;
 	private lastFrameMs = 0;
+	private lastScheduleTickMs = 0;
 	private warmupTimer: number | null = null;
 	private lastTriggeredKey: string | null = null;
 	private activeSpeechKey: string | null = null;
@@ -122,14 +129,12 @@ class RadioStore {
 		});
 		if (this.signalLock.nearestStation?.programMode === 'time_signal') {
 			this.updateChronometer();
+			this.syncSecondTimer();
 		}
-		if (typeof window !== 'undefined') {
-			this.chronometerTimer = window.setInterval(() => {
-				if (this.power === 'OFF' && this.signalLock.nearestStation?.programMode === 'time_signal') {
-					this.updateChronometer();
-				}
-			}, 1000);
-		}
+	}
+
+	subscribeTelemetry(listener: TelemetryListener): () => void {
+		return this.telemetry.subscribe(listener);
 	}
 
 	private setSegmentElapsed(sec: number): void {
@@ -369,7 +374,11 @@ class RadioStore {
 			this.isPaused = false;
 			await this.audio.setPower(true, this.isMuted ? 0 : this.volume);
 			this.audio.updateTuning(this.signalLock);
-			this.startLoop();
+			this.telemetry.sync();
+			this.syncSecondTimer();
+			if (this.isDialActive()) {
+				this.startLoop();
+			}
 
 			const targetDate = this.targetCenturyDate;
 			if (this.loadedDates[this.activeBroadcastStation] !== targetDate) {
@@ -389,6 +398,7 @@ class RadioStore {
 				this.warmupProgress = Math.min(1, elapsed / duration);
 				if (this.warmupProgress >= 1) {
 					this.power = 'ON';
+					this.lastScheduleTickMs = performance.now();
 					void this.triggerCurrentModeAudio(this.liveMode ? this.segmentElapsedSec : 0);
 				} else {
 					this.warmupTimer = window.setTimeout(tickWarmup, 40);
@@ -402,6 +412,9 @@ class RadioStore {
 			}
 			this.power = 'OFF';
 			this.warmupProgress = 0;
+			this.lastScheduleTickMs = 0;
+			this.telemetry.sync();
+			this.syncSecondTimer();
 			this.isPaused = false;
 			this.ttsStatus = 'idle';
 			this.audioState = 'idle';
@@ -697,6 +710,11 @@ class RadioStore {
 
 		if (!this.isSignalLocked) {
 			this.isPaused = false;
+			this.clearNaaPulseTimer();
+			if (this.naaPulseActive) {
+				this.naaPulseActive = false;
+			}
+			this.syncSecondTimer();
 			this.stopSpeech();
 			if (this.audioState !== 'idle' || this.ttsStatus !== 'idle') {
 				this.audio.stopCurrentAudio();
@@ -712,7 +730,13 @@ class RadioStore {
 
 		if (nextStation?.programMode === 'time_signal') {
 			this.updateChronometer();
+		} else {
+			this.clearNaaPulseTimer();
+			if (this.naaPulseActive) {
+				this.naaPulseActive = false;
+			}
 		}
+		this.syncSecondTimer();
 
 		// Update active broadcast station when tuning between WCRN (710), 2LO (830), and WGN (870)
 		if (nextStation?.programMode === 'broadcast') {
@@ -741,6 +765,70 @@ class RadioStore {
 		}
 	}
 
+	private isDialActive(): boolean {
+		return this.dial.isDragging || Math.abs(this.dial.velocityKHzPerSec) > 0;
+	}
+
+	private shouldRunSecondTimer(): boolean {
+		return this.power !== 'OFF' || this.signalLock.nearestStation?.programMode === 'time_signal';
+	}
+
+	private clearSecondTimer(): void {
+		if (this.secondTimer !== null) {
+			clearTimeout(this.secondTimer);
+			this.secondTimer = null;
+		}
+	}
+
+	private clearNaaPulseTimer(): void {
+		if (this.naaPulseTimer !== null) {
+			clearTimeout(this.naaPulseTimer);
+			this.naaPulseTimer = null;
+		}
+	}
+
+	private syncSecondTimer(): void {
+		if (this.shouldRunSecondTimer()) {
+			if (this.secondTimer === null) {
+				if (this.power === 'ON' && this.lastScheduleTickMs === 0) {
+					this.lastScheduleTickMs = performance.now();
+				}
+				this.scheduleNextSecondTick();
+			}
+		} else {
+			this.clearSecondTimer();
+			this.lastScheduleTickMs = 0;
+		}
+	}
+
+	private scheduleNextSecondTick(): void {
+		if (typeof setTimeout === 'undefined' || !this.shouldRunSecondTimer()) {
+			this.secondTimer = null;
+			return;
+		}
+		const nowMs = Date.now();
+		const msUntilNextSec = 1000 - (((nowMs % 1000) + 1000) % 1000) + 6;
+		this.secondTimer = setTimeout(() => {
+			this.secondTimer = null;
+			if (!this.shouldRunSecondTimer()) return;
+
+			if (this.signalLock.nearestStation?.programMode === 'time_signal') {
+				this.updateChronometer();
+			}
+			if (this.power === 'ON') {
+				const nowPerf = performance.now();
+				const dtSec =
+					this.lastScheduleTickMs > 0
+						? Math.min(5, Math.max(0, (nowPerf - this.lastScheduleTickMs) / 1000))
+						: 1;
+				this.lastScheduleTickMs = nowPerf;
+				this.advanceSchedule(dtSec);
+			}
+
+			this.scheduleNextSecondTick();
+		}, msUntilNextSec);
+	}
+
 	private startLoop(): void {
 		if (this.rafId !== null || typeof requestAnimationFrame === 'undefined') return;
 		this.lastFrameMs = performance.now();
@@ -754,15 +842,7 @@ class RadioStore {
 				this.syncFrequency(this.dial.frequencyKHz);
 			}
 
-			if (this.power !== 'OFF') {
-				if (this.signalLock.nearestStation?.programMode === 'time_signal') {
-					this.updateChronometer();
-				}
-				if (this.power === 'ON') {
-					this.advanceSchedule(dtSec);
-				}
-				this.rafId = requestAnimationFrame(frame);
-			} else if (dialMoved || this.dial.isDragging || Math.abs(this.dial.velocityKHzPerSec) > 0) {
+			if (dialMoved || this.isDialActive()) {
 				this.rafId = requestAnimationFrame(frame);
 			} else {
 				this.rafId = null;
@@ -781,6 +861,16 @@ class RadioStore {
 		const pulseActive = utcSec !== 29 && utcSec < 55 && ms < 160;
 		if (pulseActive !== this.naaPulseActive) {
 			this.naaPulseActive = pulseActive;
+		}
+		this.clearNaaPulseTimer();
+		if (pulseActive && typeof setTimeout !== 'undefined') {
+			const remainingMs = Math.max(1, 160 - ms);
+			this.naaPulseTimer = setTimeout(() => {
+				this.naaPulseTimer = null;
+				if (this.naaPulseActive) {
+					this.naaPulseActive = false;
+				}
+			}, remainingMs);
 		}
 
 		if (totalSec !== this.lastChronometerEpochSec) {
@@ -1208,12 +1298,13 @@ class RadioStore {
 			cancelAnimationFrame(this.rafId);
 			this.rafId = null;
 		}
-		if (this.chronometerTimer !== null) {
-			clearInterval(this.chronometerTimer);
-			this.chronometerTimer = null;
-		}
+		this.clearSecondTimer();
+		this.clearNaaPulseTimer();
+		this.lastScheduleTickMs = 0;
+		this.telemetry.destroy();
 		if (this.warmupTimer !== null) {
 			clearTimeout(this.warmupTimer);
+			this.warmupTimer = null;
 		}
 		for (const key of Object.keys(this.broadcastFetchControllers) as StationId[]) {
 			this.broadcastFetchControllers[key]?.abort();
