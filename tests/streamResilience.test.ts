@@ -336,10 +336,11 @@ describe('RadioStore KFOX-78 bounded retries, playlist errors, and broadcast int
 		let attempts = 0;
 		let shouldSucceed = false;
 
-		vi.spyOn(radio.audio, 'playVinylNeedleDrop').mockImplementation(() => {});
-		vi.spyOn(radio.audio, 'stopCurrentAudio').mockImplementation(() => {});
+		const audio = await radio.ensureAudioGraph();
+		vi.spyOn(audio, 'playVinylNeedleDrop').mockImplementation(() => {});
+		vi.spyOn(audio, 'stopCurrentAudio').mockImplementation(() => {});
 		const playStreamSpy = vi
-			.spyOn(radio.audio, 'playStreamUrl')
+			.spyOn(audio, 'playStreamUrl')
 			.mockImplementation(async (_url: string, opts: AudioPlayOptions = {}) => {
 				attempts++;
 				if (shouldSucceed) {
@@ -379,9 +380,10 @@ describe('RadioStore KFOX-78 bounded retries, playlist errors, and broadcast int
 		let callNum = 0;
 		let activeOpts: AudioPlayOptions | undefined;
 
-		vi.spyOn(radio.audio, 'playVinylNeedleDrop').mockImplementation(() => {});
-		vi.spyOn(radio.audio, 'stopCurrentAudio').mockImplementation(() => {});
-		vi.spyOn(radio.audio, 'playStreamUrl').mockImplementation(
+		const audio = await radio.ensureAudioGraph();
+		vi.spyOn(audio, 'playVinylNeedleDrop').mockImplementation(() => {});
+		vi.spyOn(audio, 'stopCurrentAudio').mockImplementation(() => {});
+		vi.spyOn(audio, 'playStreamUrl').mockImplementation(
 			async (_url: string, opts: AudioPlayOptions = {}) => {
 				callNum++;
 				activeOpts = opts;
@@ -473,9 +475,10 @@ describe('RadioStore KFOX-78 bounded retries, playlist errors, and broadcast int
 
 		radio.power = 'ON';
 
-		vi.spyOn(radio.audio, 'playVinylNeedleDrop').mockImplementation(() => {});
-		vi.spyOn(radio.audio, 'stopCurrentAudio').mockImplementation(() => {});
-		vi.spyOn(radio.audio, 'playStreamUrl').mockImplementation(
+		const audio = await radio.ensureAudioGraph();
+		vi.spyOn(audio, 'playVinylNeedleDrop').mockImplementation(() => {});
+		vi.spyOn(audio, 'stopCurrentAudio').mockImplementation(() => {});
+		vi.spyOn(audio, 'playStreamUrl').mockImplementation(
 			async (_url: string, opts: AudioPlayOptions = {}) => {
 				opts.onError?.('stalled');
 				return false;

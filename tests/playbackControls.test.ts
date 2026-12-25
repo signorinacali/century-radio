@@ -117,14 +117,119 @@ describe('CenturyAudioGraph pause, resume, and seek', () => {
 		expect(graph.seekPlayback(-20)).toBe(true);
 		expect(startedSources[2].offset).toBe(0);
 	});
+
+	it('defers Morse symbol encoding until Morse mode is active', () => {
+		const graph = new CenturyAudioGraph();
+		const internal = graph as unknown as {
+			morseEvents: unknown[] | null;
+			activeMode: string | null;
+		};
+
+		expect(internal.morseEvents).toBeNull();
+
+		graph.setMorseText('STANDBY WIRE DISPATCH');
+		expect(internal.morseEvents).toBeNull();
+
+		internal.activeMode = 'morse_code';
+		graph.setMorseText('ACTIVE CW DISPATCH');
+		expect(Array.isArray(internal.morseEvents)).toBe(true);
+		expect(internal.morseEvents?.length).toBeGreaterThan(0);
+	});
 });
 
 describe('RadioStore reliability and controls', () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+		radio.power = 'OFF';
 		radio.isMuted = false;
 		radio.isPaused = false;
 		radio.volume = 0.8;
+		radio.activeBroadcastStation = 'wcrn';
+		radio.setFrequency(710, true);
+	});
+
+	it('leaves audio uninitialized before togglePower and safely handles standby controls and reads', () => {
+		expect(radio.audio).toBeNull();
+		expect(radio.broadcastDay.id).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+		expect(radio.currentSegment).toBeDefined();
+		expect(radio.currentSegment.id).toBe('seg-standby');
+
+		expect(() => {
+			radio.setVolume(0.6);
+			radio.toggleMute();
+			radio.toggleMute();
+			radio.setFrequency(640, true);
+			radio.setFrequency(710, true);
+			radio.togglePause();
+			radio.seekTo(10);
+		}).not.toThrow();
+
+		expect(radio.audio).toBeNull();
+	});
+
+	it('loads createSampleBroadcastDay only for the active station on broadcast fetch failure or empty segments', async () => {
+		radio.liveMode = false;
+		radio.setFrequency(710, true);
+		expect(radio.activeBroadcastStation).toBe('wcrn');
+
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Network offline')));
+
+		// Failure for an inactive station must not hydrate full sampleBroadcast data
+		await radio.loadBroadcastForDate('1926-11-15', 'wgn');
+		radio.activeBroadcastStation = 'wgn';
+		expect(radio.broadcastDay.segments).toHaveLength(1);
+		expect(radio.broadcastDay.segments[0].id).toBe('seg-standby');
+
+		// Failure for the active station lazily loads sampleBroadcast
+		radio.activeBroadcastStation = 'wcrn';
+		await radio.loadBroadcastForDate('1926-11-15', 'wcrn');
+		expect(radio.broadcastDay.id).toBe('1926-11-15');
+		expect(radio.broadcastDay.segments.length).toBeGreaterThanOrEqual(10);
+
+		// Empty segments response for active station also falls back to sampleBroadcast
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue({
+				ok: true,
+				json: async () => ({ ...radio.broadcastDay, id: '1926-11-17', segments: [] })
+			})
+		);
+		await radio.loadBroadcastForDate('1926-11-17', 'wcrn');
+		expect(radio.broadcastDay.id).toBe('1926-11-17');
+		expect(radio.broadcastDay.segments.length).toBeGreaterThanOrEqual(10);
+	});
+
+	it('cancels power-on cleanly if powered off while ensureAudioGraph is pending', async () => {
+		let resolveGraph!: (graph: CenturyAudioGraph) => void;
+		const setPowerSpy = vi.fn().mockResolvedValue(undefined);
+		const updateTuningSpy = vi.fn();
+		const fakeGraph = {
+			setPower: setPowerSpy,
+			updateTuning: updateTuningSpy,
+			stopCurrentAudio: vi.fn()
+		} as unknown as CenturyAudioGraph;
+
+		vi.spyOn(radio, 'ensureAudioGraph').mockImplementation(
+			() =>
+				new Promise<CenturyAudioGraph>((resolve) => {
+					resolveGraph = resolve;
+				})
+		);
+
+		const powerOnPromise = radio.togglePower();
+		expect(radio.power).toBe('WARMING_UP');
+
+		// User clicks power off before dynamic import resolves
+		await radio.togglePower();
+		expect(radio.power).toBe('OFF');
+
+		resolveGraph(fakeGraph);
+		await powerOnPromise;
+
+		expect(radio.power).toBe('OFF');
+		expect(setPowerSpy).not.toHaveBeenCalled();
+		expect(updateTuningSpy).not.toHaveBeenCalled();
 	});
 
 	it('discards stale broadcast fetch responses when a newer date request starts', async () => {
@@ -277,9 +382,10 @@ describe('RadioStore voice recovery and browser speech lifecycle', () => {
 
 	it('retries /api/tts from the current segment offset and transitions to buffering', async () => {
 		stubSpeechSynthesis();
+		const audio = await radio.ensureAudioGraph();
 		let resolveRetry!: (played: boolean) => void;
 		const playSpy = vi
-			.spyOn(radio.audio, 'playAudioUrl')
+			.spyOn(audio, 'playAudioUrl')
 			.mockResolvedValueOnce(false)
 			.mockImplementationOnce(
 				() =>
@@ -287,8 +393,8 @@ describe('RadioStore voice recovery and browser speech lifecycle', () => {
 						resolveRetry = resolve;
 					})
 			);
-		vi.spyOn(radio.audio, 'stopCurrentAudio').mockImplementation(() => {});
-		vi.spyOn(radio.audio, 'prefetchAudioUrl').mockResolvedValue();
+		vi.spyOn(audio, 'stopCurrentAudio').mockImplementation(() => {});
+		vi.spyOn(audio, 'prefetchAudioUrl').mockResolvedValue();
 
 		setupOnAirWcrn();
 		await vi.waitFor(() => {
@@ -313,15 +419,16 @@ describe('RadioStore voice recovery and browser speech lifecycle', () => {
 
 	it('ignores aborted /api/tts results after power-off, segment skip, or station switch', async () => {
 		stubSpeechSynthesis();
+		const audio = await radio.ensureAudioGraph();
 		let resolvePending!: (played: boolean) => void;
-		vi.spyOn(radio.audio, 'playAudioUrl').mockImplementationOnce(
+		vi.spyOn(audio, 'playAudioUrl').mockImplementationOnce(
 			() =>
 				new Promise<boolean>((resolve) => {
 					resolvePending = resolve;
 				})
 		);
-		vi.spyOn(radio.audio, 'stopCurrentAudio').mockImplementation(() => {});
-		vi.spyOn(radio.audio, 'setPower').mockResolvedValue();
+		vi.spyOn(audio, 'stopCurrentAudio').mockImplementation(() => {});
+		vi.spyOn(audio, 'setPower').mockResolvedValue();
 
 		const internal = radio as unknown as {
 			stationBroadcasts: Record<string, ReturnType<typeof createSampleBroadcastDay>>;
@@ -349,7 +456,7 @@ describe('RadioStore voice recovery and browser speech lifecycle', () => {
 
 		// Station switch to NAA-TIME while request is in flight
 		let resolveSecond!: (played: boolean) => void;
-		vi.spyOn(radio.audio, 'playAudioUrl').mockImplementationOnce(
+		vi.spyOn(audio, 'playAudioUrl').mockImplementationOnce(
 			() =>
 				new Promise<boolean>((resolve) => {
 					resolveSecond = resolve;
@@ -373,9 +480,10 @@ describe('RadioStore voice recovery and browser speech lifecycle', () => {
 
 	it('starts browser speech immediately on toggle, pauses fallback timer while speaking, and advances on onend', async () => {
 		stubSpeechSynthesis();
-		const playSpy = vi.spyOn(radio.audio, 'playAudioUrl').mockResolvedValue(false);
-		vi.spyOn(radio.audio, 'stopCurrentAudio').mockImplementation(() => {});
-		vi.spyOn(radio.audio, 'playStationChime').mockImplementation(() => {});
+		const audio = await radio.ensureAudioGraph();
+		const playSpy = vi.spyOn(audio, 'playAudioUrl').mockResolvedValue(false);
+		vi.spyOn(audio, 'stopCurrentAudio').mockImplementation(() => {});
+		vi.spyOn(audio, 'playStationChime').mockImplementation(() => {});
 
 		setupOnAirWcrn();
 		await vi.waitFor(() => {

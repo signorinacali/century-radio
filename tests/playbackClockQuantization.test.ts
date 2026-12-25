@@ -114,10 +114,11 @@ describe('RadioStore 1Hz playback quantization and fallback accumulation', () =>
 		radio.setFrequency(710, true);
 	});
 
-	it('quantizes segmentElapsedSec and kfoxElapsedSec across 600 frames (10s at 60fps) to at most 10 updates', () => {
+	it('quantizes segmentElapsedSec and kfoxElapsedSec across 600 frames (10s at 60fps) to at most 10 updates', async () => {
 		const internal = radio as unknown as {
 			advanceSchedule: (dtSec: number) => void;
 		};
+		const audio = await radio.ensureAudioGraph();
 
 		// Broadcast station (WCRN-AM, 710 kHz)
 		radio.setFrequency(710, true);
@@ -127,7 +128,7 @@ describe('RadioStore 1Hz playback quantization and fallback accumulation', () =>
 		radio.audioState = 'playing_voice';
 
 		const scratch: PlaybackProgress = { currentTime: 0, duration: 120, isPlaying: true };
-		const progressSpy = vi.spyOn(radio.audio, 'getPlaybackProgress').mockImplementation(() => scratch);
+		const progressSpy = vi.spyOn(audio, 'getPlaybackProgress').mockImplementation(() => scratch);
 
 		let broadcastChanges = 0;
 		let lastBroadcastVal = radio.segmentElapsedSec;
@@ -178,8 +179,9 @@ describe('RadioStore 1Hz playback quantization and fallback accumulation', () =>
 			advanceSchedule: (dtSec: number) => void;
 		};
 
-		vi.spyOn(radio.audio, 'getPlaybackProgress').mockReturnValue(null);
-		vi.spyOn(radio.audio, 'playStationChime').mockImplementation(() => {});
+		const audio = await radio.ensureAudioGraph();
+		vi.spyOn(audio, 'getPlaybackProgress').mockReturnValue(null);
+		vi.spyOn(audio, 'playStationChime').mockImplementation(() => {});
 
 		// Load a broadcast day whose first segment has durationSec = 3
 		const day = createSampleBroadcastDay('1926-11-15', 'wcrn');

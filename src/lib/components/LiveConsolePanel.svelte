@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { formatCenturyDateLong } from '$lib/data/sampleBroadcast';
+	import { formatCenturyDateLong } from '$lib/utils/centuryDate';
 	import { radio } from '$lib/state/radioStore.svelte';
 	import { formatAudioStatusLabel, formatClockSec } from '$lib/utils/formatters';
 	import SelectableButton from './ui/SelectableButton.svelte';

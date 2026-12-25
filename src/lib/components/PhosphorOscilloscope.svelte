@@ -37,7 +37,7 @@
 			ctx.lineTo(width / 2, height);
 			ctx.stroke();
 
-			const samples = isPowered ? radio.audio.getTimeDomainData() : null;
+			const samples = isPowered ? (radio.audio?.getTimeDomainData() ?? null) : null;
 
 			ctx.strokeStyle =
 				currentVariant === 'phosphor'

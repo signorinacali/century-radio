@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { formatCenturyDateLong } from '$lib/data/sampleBroadcast';
+	import { formatCenturyDateLong } from '$lib/utils/centuryDate';
 	import { AM_MAX_KHZ, AM_MIN_KHZ } from '$lib/physics/dialPhysics';
 	import { radio } from '$lib/state/radioStore.svelte';
 	import { formatClockSec } from '$lib/utils/formatters';

@@ -107,7 +107,7 @@ export class CenturyAudioGraph {
 	// Auxiliary station generators (Morse CW + Arlington NAA 1 Hz Time Signal)
 	private auxTimer: number | null = null;
 	private morseText = 'CQ CQ DE WCC CHATHAM MASS WIRELESS = PRESS & MARITIME RELAY = AR K';
-	private morseEvents: MorseSymbolEvent[] = encodeMorseSymbols(this.morseText);
+	private morseEvents: MorseSymbolEvent[] | null = null;
 	private morseCursor = 0;
 	private onMorseCharCallback: ((ch: string) => void) | null = null;
 	private lastNaaSecond = -1;
@@ -120,7 +120,7 @@ export class CenturyAudioGraph {
 		const clean = text.trim();
 		if (!clean || clean === this.morseText) return;
 		this.morseText = clean;
-		this.morseEvents = encodeMorseSymbols(clean);
+		this.morseEvents = this.activeMode === 'morse_code' ? encodeMorseSymbols(clean) : null;
 		this.morseCursor = 0;
 	}
 
@@ -421,6 +421,9 @@ export class CenturyAudioGraph {
 
 	private runMorseScheduler(): void {
 		if (!this.isPoweredOn || this.activeMode !== 'morse_code' || !this.ctx) return;
+		if (!this.morseEvents) {
+			this.morseEvents = encodeMorseSymbols(this.morseText);
+		}
 		if (this.morseEvents.length === 0) return;
 
 		const ev = this.morseEvents[this.morseCursor % this.morseEvents.length];
