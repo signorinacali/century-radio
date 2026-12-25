@@ -20,6 +20,19 @@
 	};
 
 	const stationMode = $derived(radio.activeStationMeta.mode);
+	const clipKeys = $derived.by(() => {
+		const used = new Set<string>();
+		return radio.broadcastDay.clippings.map((clip, idx) => {
+			const base = clip.id?.trim().replace(/\s+/g, '-') ?? '';
+			let candidate = base.length > 0 && !used.has(base) ? base : base ? `${base}-${idx}` : `${idx}`;
+			let suffix = 1;
+			while (used.has(candidate)) {
+				candidate = `${base ? `${base}-` : ''}${idx}-${suffix++}`;
+			}
+			used.add(candidate);
+			return candidate;
+		});
+	});
 
 	function selectTab(tab: DeskTab, moveFocus = false) {
 		activeTab = tab;
@@ -168,6 +181,7 @@
 						</p>
 					{:else}
 						{#each radio.broadcastDay.clippings as clip, idx}
+							{@const clipKey = clipKeys[idx]}
 							<details
 								class="century-accordion-item py-3"
 								open={idx < 2}
@@ -177,7 +191,7 @@
 										<span class="block font-mono text-[10px] font-semibold tracking-wider text-[var(--cr-accent)] uppercase">
 											{clip.masthead} · {clip.date}
 										</span>
-										<span class="font-editorial text-[0.98rem] font-semibold">{clip.headline}</span>
+										<span id="desk-clip-title-{clipKey}" class="font-editorial text-[0.98rem] font-semibold">{clip.headline}</span>
 									</span>
 								</summary>
 								<div class="font-editorial mt-2 border-t border-[var(--cr-border)] pt-2 text-sm leading-relaxed text-[var(--cr-muted)]">
@@ -187,9 +201,10 @@
 											href={clip.url}
 											target="_blank"
 											rel="noreferrer"
+											aria-labelledby="desk-clip-link-{clipKey} desk-clip-title-{clipKey}"
 											class="century-tap mt-2 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-[var(--cr-accent)] underline underline-offset-2"
 										>
-											<span>Read Original Primary Source</span>
+											<span id="desk-clip-link-{clipKey}">Read Original Primary Source</span>
 											<ExternalLinkIcon />
 										</a>
 									{/if}

@@ -27,6 +27,19 @@
 	const stationMarkers = $derived(computeDialStationMarkers(radio.stations));
 	const upperStationMarkers = $derived(stationMarkers.filter((m) => !m.staggered));
 	const staggeredStationMarkers = $derived(stationMarkers.filter((m) => m.staggered));
+	const clipKeys = $derived.by(() => {
+		const used = new Set<string>();
+		return radio.broadcastDay.clippings.map((clip, idx) => {
+			const base = clip.id?.trim().replace(/\s+/g, '-') ?? '';
+			let candidate = base.length > 0 && !used.has(base) ? base : base ? `${base}-${idx}` : `${idx}`;
+			let suffix = 1;
+			while (used.has(candidate)) {
+				candidate = `${base ? `${base}-` : ''}${idx}-${suffix++}`;
+			}
+			used.add(candidate);
+			return candidate;
+		});
+	});
 
 	function onVernierPointerDown(e: PointerEvent) {
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -282,22 +295,24 @@
 				<span>Archival Press Clippings &amp; Sources ({radio.broadcastDay.clippings.length})</span>
 			</summary>
 			<div class="century-scroll mt-3 max-h-72 space-y-2.5 overflow-y-auto pr-1">
-				{#each radio.broadcastDay.clippings as clip}
+				{#each radio.broadcastDay.clippings as clip, idx}
+					{@const clipKey = clipKeys[idx]}
 					<article class="rounded-sm border border-[var(--cr-border)] bg-[var(--cr-dial-face)] p-3.5">
 						<div class="flex items-center justify-between gap-2 font-mono text-[10px] text-[var(--cr-muted)] uppercase">
 							<span>{clip.masthead}</span>
 							<span>{clip.date}</span>
 						</div>
-						<h4 class="font-editorial mt-1 text-base font-semibold text-[var(--cr-text)]">{clip.headline}</h4>
+						<h4 id="braun-clip-title-{clipKey}" class="font-editorial mt-1 text-base font-semibold text-[var(--cr-text)]">{clip.headline}</h4>
 						<p class="font-editorial mt-1 text-sm leading-relaxed text-[var(--cr-muted)]">{clip.summary}</p>
 						{#if clip.url}
 							<a
 								href={clip.url}
 								target="_blank"
 								rel="noreferrer"
+								aria-labelledby="braun-clip-link-{clipKey} braun-clip-title-{clipKey}"
 								class="century-tap mt-2 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-[var(--cr-accent)] underline underline-offset-2"
 							>
-								<span>Inspect Original Dispatch</span>
+								<span id="braun-clip-link-{clipKey}">Inspect Original Dispatch</span>
 								<ExternalLinkIcon />
 							</a>
 						{/if}

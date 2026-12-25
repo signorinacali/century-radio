@@ -16,6 +16,7 @@
 
 	const resolvedPrefix = $derived(idPrefix ?? (variant === 'desk' ? 'desk' : 'braun'));
 	const datePickerId = $derived(`${resolvedPrefix}-date-picker`);
+	const broadcastYearLabelId = $derived(`${resolvedPrefix}-broadcast-year-label`);
 	const showNavigator = $derived(section === 'all' || section === 'navigator');
 	const showLandmark = $derived(section === 'all' || section === 'landmark');
 </script>
@@ -23,6 +24,7 @@
 {#snippet dateNavigatorControls()}
 	<button
 		type="button"
+		aria-label="Previous broadcast day"
 		onclick={() => radio.shiftDay(-1)}
 		class="century-control century-tap rounded-sm border border-[var(--cr-border)] px-2.5 py-1.5 font-mono font-semibold hover:border-[var(--cr-accent)] {variant === 'desk'
 			? 'bg-[var(--cr-panel)] text-[11px]'
@@ -44,6 +46,7 @@
 	/>
 	<button
 		type="button"
+		aria-label="Next broadcast day"
 		onclick={() => radio.shiftDay(1)}
 		class="century-control century-tap rounded-sm border border-[var(--cr-border)] px-2.5 py-1.5 font-mono font-semibold hover:border-[var(--cr-accent)] {variant === 'desk'
 			? 'bg-[var(--cr-panel)] text-[11px]'
@@ -92,7 +95,9 @@
 	{#if showNavigator}
 		<div class="flex flex-wrap items-center gap-1.5">
 			{@render dateNavigatorControls()}
-			{@render yearOffsetButtons()}
+			<div class="inline-flex items-center gap-1.5" role="group" aria-label="Broadcast Year">
+				{@render yearOffsetButtons()}
+			</div>
 		</div>
 	{/if}
 	{#if showLandmark}
@@ -117,8 +122,8 @@
 		<div class="mt-4 space-y-2.5 border-t border-[var(--cr-border)] pt-3 font-mono text-[11px]">
 			{#if showNavigator}
 				<div class="flex items-center justify-between gap-2">
-					<span class="text-[var(--cr-muted)] uppercase">Broadcast Year</span>
-					<div class="flex items-center gap-1.5">
+					<span id={broadcastYearLabelId} class="text-[var(--cr-muted)] uppercase">Broadcast Year</span>
+					<div class="flex items-center gap-1.5" role="group" aria-labelledby={broadcastYearLabelId}>
 						{@render yearOffsetButtons()}
 					</div>
 				</div>
