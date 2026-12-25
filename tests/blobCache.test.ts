@@ -30,7 +30,6 @@ import {
 	clearMemoryCaches,
 	getCachedAudioStream,
 	getCachedJson,
-	getLastBlobError,
 	hasCachedBlob,
 	listCachedAudioKeys,
 	MEMORY_BINARY_MAX_BYTES,
@@ -218,16 +217,22 @@ describe('blobCache', () => {
 		expect(await hasCachedBlob('tts/remote.mp3')).toBe(true);
 		expect(blobMocks.head).toHaveBeenCalledTimes(1);
 
-		// BlobNotFoundError returns false without setting lastBlobError
-		const prevError = getLastBlobError();
+		// BlobNotFoundError returns false without logging an error
+		const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 		blobMocks.head.mockRejectedValueOnce(new blobMocks.BlobNotFoundError());
 		expect(await hasCachedBlob('tts/not-found.mp3')).toBe(false);
-		expect(getLastBlobError()).toBe(prevError);
+		expect(errorSpy).not.toHaveBeenCalled();
 
-		// Network error records lastBlobError and returns false
-		blobMocks.head.mockRejectedValueOnce(new Error('network timeout during head'));
+		// Network error logs server-side and returns false
+		const networkErr = new Error('network timeout during head');
+		blobMocks.head.mockRejectedValueOnce(networkErr);
 		expect(await hasCachedBlob('tts/network-fail.mp3')).toBe(false);
-		expect(getLastBlobError()).toBe('network timeout during head');
+		expect(errorSpy).toHaveBeenCalledWith(
+			'[blobCache] hasCachedBlob failed:',
+			'tts/network-fail.mp3',
+			networkErr
+		);
+		errorSpy.mockRestore();
 	});
 });
 
@@ -313,12 +318,19 @@ describe('blobCache.listCachedAudioKeys', () => {
 		expect(keys.has('tts/v3/2lo/1926-07-21/seg-local.mp3')).toBe(true);
 	});
 
-	it('records list() errors in lastBlobError without throwing', async () => {
-		blobMocks.list.mockRejectedValueOnce(new Error('Blob list rate limited'));
+	it('logs list() errors server-side without throwing', async () => {
+		const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const listErr = new Error('Blob list rate limited');
+		blobMocks.list.mockRejectedValueOnce(listErr);
 
 		const keys = await listCachedAudioKeys('tts/v3/wcrn/1926-07-22/');
 
 		expect(keys).toBeInstanceOf(Set);
-		expect(getLastBlobError()).toContain('Blob list rate limited');
+		expect(errorSpy).toHaveBeenCalledWith(
+			'[blobCache] listCachedAudioKeys failed:',
+			'tts/v3/wcrn/1926-07-22/',
+			listErr
+		);
+		errorSpy.mockRestore();
 	});
 });

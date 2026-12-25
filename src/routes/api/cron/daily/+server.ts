@@ -4,7 +4,6 @@ import type { Config } from '@sveltejs/adapter-vercel';
 import { json } from '@sveltejs/kit';
 import { computeCenturyDate } from '$lib/data/sampleBroadcast';
 import { getOrCreateBroadcastDay } from '$lib/server/broadcastService';
-import { getLastBlobError } from '$lib/server/cache/blobCache';
 import { prewarmTtsForStations } from '$lib/server/tts/prewarm';
 import type { StationId } from '$lib/types/broadcast';
 import type { RequestHandler } from './$types';
@@ -34,7 +33,7 @@ function isAuthorizedBearerToken(authHeader: string | null, expectedSecret: stri
 	return timingSafeEqual(expectedDigest, providedDigest);
 }
 
-export const GET: RequestHandler = async ({ request, url }) => {
+export const GET: RequestHandler = async ({ request }) => {
 	const invocationStart = Date.now();
 	const invocationDeadlineAt = invocationStart + INVOCATION_DEADLINE_MS;
 
@@ -68,7 +67,6 @@ export const GET: RequestHandler = async ({ request, url }) => {
 	const ttsResults = skippedPrewarm
 		? {}
 		: await prewarmTtsForStations(dates, stations, remainingBudgetMs);
-	const blobErrorAfterPrewarm = getLastBlobError();
 
 	const ttsSummary = {
 		synthesized: 0,
@@ -77,6 +75,11 @@ export const GET: RequestHandler = async ({ request, url }) => {
 		incomplete: skippedPrewarm,
 		reasons: [] as string[]
 	};
+	const failedDetails: Array<{
+		key: string;
+		failed: number;
+		items: Array<{ segmentId: string; part: string; error?: string }>;
+	}> = [];
 	for (const key of Object.keys(ttsResults)) {
 		const r = ttsResults[key];
 		ttsSummary.synthesized += r.synthesized;
@@ -84,14 +87,31 @@ export const GET: RequestHandler = async ({ request, url }) => {
 		ttsSummary.failed += r.failed;
 		if (r.incomplete) ttsSummary.incomplete = true;
 		if (r.reason && !ttsSummary.reasons.includes(r.reason)) ttsSummary.reasons.push(r.reason);
+		if (r.failed > 0) {
+			failedDetails.push({
+				key,
+				failed: r.failed,
+				items: (r.items ?? [])
+					.filter((item) => item.status === 'failed')
+					.map((item) => ({
+						segmentId: item.request.segmentId,
+						part: item.request.part,
+						error: item.error
+					}))
+			});
+		}
+	}
+
+	if (failedDetails.length > 0) {
+		console.error('[cron/daily] TTS prewarm failures', {
+			failedCount: ttsSummary.failed,
+			failures: failedDetails
+		});
 	}
 
 	return json({
 		ok: true,
 		prewarmed,
-		tts: ttsSummary,
-		ttsDetail: url.searchParams.has('debug')
-			? { results: ttsResults, blobErrorAfterPrewarm, lastBlobError: getLastBlobError() }
-			: undefined
+		tts: ttsSummary
 	});
 };

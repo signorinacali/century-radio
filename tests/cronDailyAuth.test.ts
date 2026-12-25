@@ -1,12 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockEnv, mockPrewarmTtsForStations, mockGetOrCreateBroadcastDay, mockGetLastBlobError } =
-	vi.hoisted(() => ({
-		mockEnv: {} as Record<string, string | undefined>,
-		mockPrewarmTtsForStations: vi.fn(),
-		mockGetOrCreateBroadcastDay: vi.fn(),
-		mockGetLastBlobError: vi.fn()
-	}));
+const { mockEnv, mockPrewarmTtsForStations, mockGetOrCreateBroadcastDay } = vi.hoisted(() => ({
+	mockEnv: {} as Record<string, string | undefined>,
+	mockPrewarmTtsForStations: vi.fn(),
+	mockGetOrCreateBroadcastDay: vi.fn()
+}));
 
 vi.mock('$env/dynamic/private', () => ({
 	env: mockEnv
@@ -18,10 +16,6 @@ vi.mock('$lib/server/tts/prewarm', () => ({
 
 vi.mock('$lib/server/broadcastService', () => ({
 	getOrCreateBroadcastDay: mockGetOrCreateBroadcastDay
-}));
-
-vi.mock('$lib/server/cache/blobCache', () => ({
-	getLastBlobError: mockGetLastBlobError
 }));
 
 import { GET } from '../src/routes/api/cron/daily/+server';
@@ -41,7 +35,6 @@ describe('GET /api/cron/daily authentication', () => {
 		delete mockEnv.CRON_SECRET;
 		mockPrewarmTtsForStations.mockReset();
 		mockGetOrCreateBroadcastDay.mockReset();
-		mockGetLastBlobError.mockReset();
 
 		mockPrewarmTtsForStations.mockResolvedValue({
 			'wcrn:1926-07-19': {
@@ -56,7 +49,6 @@ describe('GET /api/cron/daily authentication', () => {
 			id: date,
 			stationId: station
 		}));
-		mockGetLastBlobError.mockReturnValue(null);
 	});
 
 	it('returns 500 and skips downstream work when CRON_SECRET is unset', async () => {
@@ -147,14 +139,48 @@ describe('GET /api/cron/daily authentication', () => {
 		expect(mockGetOrCreateBroadcastDay).toHaveBeenCalledTimes(6);
 	});
 
-	it('supports multi-byte UTF-8 secrets and preserves ?debug output for authenticated callers', async () => {
+	it('supports multi-byte UTF-8 secrets and omits raw debug output even when ?debug=1 is passed', async () => {
 		mockEnv.CRON_SECRET = 'crøn-sëcrét-1926';
+		const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+		mockPrewarmTtsForStations.mockResolvedValueOnce({
+			'wcrn:1926-07-19': {
+				ok: true,
+				synthesized: 0,
+				cached: 1,
+				failed: 1,
+				incomplete: false,
+				items: [
+					{
+						request: { date: '1926-07-19', stationId: 'wcrn', segmentId: 'seg-01-id', part: 'main' },
+						cacheKey: 'tts/v3/wcrn/1926-07-19/seg-01-id.mp3',
+						status: 'failed',
+						error: 'TTS synthesis unavailable'
+					}
+				]
+			}
+		});
+
 		const res = await GET(makeEvent('Bearer crøn-sëcrét-1926', '?debug=1'));
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.ok).toBe(true);
-		expect(body.ttsDetail).toBeDefined();
+		expect(body.tts).toEqual({
+			synthesized: 0,
+			cached: 1,
+			failed: 1,
+			incomplete: false,
+			reasons: []
+		});
+		expect(body.ttsDetail).toBeUndefined();
+		expect(body).not.toHaveProperty('ttsDetail');
+		expect(body).not.toHaveProperty('blobErrorAfterPrewarm');
+		expect(body).not.toHaveProperty('lastBlobError');
+		expect(errorSpy).toHaveBeenCalledWith(
+			'[cron/daily] TTS prewarm failures',
+			expect.objectContaining({ failedCount: 1 })
+		);
 		expect(mockPrewarmTtsForStations).toHaveBeenCalledTimes(1);
 		expect(mockGetOrCreateBroadcastDay).toHaveBeenCalledTimes(6);
+		errorSpy.mockRestore();
 	});
 });

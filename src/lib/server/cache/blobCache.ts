@@ -108,12 +108,6 @@ export type CachedAudioStream =
 	| { kind: 'bytes'; bytes: Uint8Array }
 	| { kind: 'stream'; stream: ReadableStream<Uint8Array> };
 
-/** Last blob-store error message, for diagnostics (Hobby plan retains no runtime logs). */
-export let lastBlobError: string | null = null;
-export function getLastBlobError(): string | null {
-	return lastBlobError;
-}
-
 function getBlobToken(): string | undefined {
 	return env.BLOB_READ_WRITE_TOKEN?.trim() || process.env.BLOB_READ_WRITE_TOKEN?.trim() || undefined;
 }
@@ -171,7 +165,7 @@ export async function getCachedJson<T>(key: string): Promise<T | null> {
 		memoryJsonCache.set(key, parsed, Buffer.byteLength(text, 'utf8'));
 		return parsed;
 	} catch (err) {
-		lastBlobError = err instanceof Error ? err.message : String(err);
+		console.error('[blobCache] getCachedJson failed:', key, err);
 		return null;
 	}
 }
@@ -193,7 +187,7 @@ export async function setCachedJson<T>(key: string, value: T): Promise<void> {
 			token
 		});
 	} catch (err) {
-		lastBlobError = err instanceof Error ? err.message : String(err);
+		console.error('[blobCache] setCachedJson failed:', key, err);
 		// Non-fatal: in-memory cache still holds the payload for this instance
 	}
 }
@@ -217,7 +211,7 @@ export async function getCachedAudio(key: string): Promise<Uint8Array | null> {
 		memoryBinaryCache.set(key, bytes, bytes.byteLength);
 		return bytes;
 	} catch (err) {
-		lastBlobError = err instanceof Error ? err.message : String(err);
+		console.error('[blobCache] getCachedAudio failed:', key, err);
 		return null;
 	}
 }
@@ -240,7 +234,7 @@ export async function getCachedAudioStream(key: string): Promise<CachedAudioStre
 		if (!result || !result.stream) return null;
 		return { kind: 'stream', stream: result.stream };
 	} catch (err) {
-		lastBlobError = err instanceof Error ? err.message : String(err);
+		console.error('[blobCache] getCachedAudioStream failed:', key, err);
 		return null;
 	}
 }
@@ -270,7 +264,7 @@ export async function listCachedAudioKeys(prefix: string): Promise<Set<string>> 
 			cursor = page.hasMore ? page.cursor : undefined;
 		} while (cursor);
 	} catch (err) {
-		lastBlobError = err instanceof Error ? err.message : String(err);
+		console.error('[blobCache] listCachedAudioKeys failed:', prefix, err);
 	}
 
 	return keys;
@@ -292,7 +286,7 @@ export async function hasCachedBlob(key: string): Promise<boolean> {
 		if (err instanceof BlobNotFoundError || (err instanceof Error && err.name === 'BlobNotFoundError')) {
 			return false;
 		}
-		lastBlobError = err instanceof Error ? err.message : String(err);
+		console.error('[blobCache] hasCachedBlob failed:', key, err);
 		return false;
 	}
 }
@@ -312,7 +306,7 @@ export async function setCachedAudio(key: string, bytes: Uint8Array, contentType
 			token
 		});
 	} catch (err) {
-		lastBlobError = err instanceof Error ? err.message : String(err);
+		console.error('[blobCache] setCachedAudio failed:', key, err);
 		// Non-fatal
 	}
 }
