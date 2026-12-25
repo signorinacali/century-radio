@@ -81,9 +81,18 @@ export interface ResolveTtsAudioOptions {
 	deadlineAt?: number;
 }
 
+interface InFlightTtsEntry {
+	promise: Promise<ResolveTtsAudioResult>;
+	waiters: number;
+	remainingStream?: ReadableStream<Uint8Array>;
+}
+
+const inFlightTts = new Map<string, InFlightTtsEntry>();
+
 /**
  * Shared TTS resolution pipeline used by both /api/tts (live) and the cron
  * pre-warm: cache lookup -> broadcast day -> segment text -> Deepgram synth -> cache store.
+ * Concurrent calls for the same cacheKey share a single in-flight promise.
  * Synthesis failures are wrapped as { ok: false, status: 503 } instead of throwing.
  */
 export async function resolveTtsAudio(
@@ -102,50 +111,79 @@ export async function resolveTtsAudio(
 	const stationId = normalizeStationId(req.stationId);
 	const cacheKey = buildTtsCacheKey({ ...req, stationId });
 
-	if (!options.skipCacheRead) {
-		const cached = await getCachedAudioStream(cacheKey);
-		if (cached) {
-			if (cached.kind === 'stream') {
-				return { ok: true, stream: cached.stream, cacheKey, fromCache: true };
+	let entry = inFlightTts.get(cacheKey);
+	if (entry) {
+		entry.waiters++;
+	} else {
+		const job = (async (): Promise<ResolveTtsAudioResult> => {
+			if (!options.skipCacheRead) {
+				const cached = await getCachedAudioStream(cacheKey);
+				if (cached) {
+					if (cached.kind === 'stream') {
+						return { ok: true, stream: cached.stream, cacheKey, fromCache: true };
+					}
+					return { ok: true, bytes: cached.bytes, cacheKey, fromCache: true };
+				}
 			}
-			return { ok: true, bytes: cached.bytes, cacheKey, fromCache: true };
+
+			const day = options.day ?? (await getOrCreateBroadcastDay(req.date, stationId));
+			const segment = day.segments.find((s) => s.id === req.segmentId);
+			if (!segment) {
+				return { ok: false, status: 404, error: 'Broadcast segment not found' };
+			}
+
+			const textToSpeak = req.part === 'intro' ? segment.introText : segment.scriptText;
+			if (!textToSpeak || !textToSpeak.trim()) {
+				return {
+					ok: false,
+					status: 404,
+					error: 'No spoken text found for requested broadcast segment part'
+				};
+			}
+
+			try {
+				const audioBytes =
+					req.part === 'intro'
+						? await synthesizeDeepgramSpeech(textToSpeak, VOICE_APOLLO, options.deadlineAt)
+						: await synthesizeBroadcastScript(
+								textToSpeak,
+								segment.audio.voiceModel ?? VOICE_APOLLO,
+								options.deadlineAt
+							);
+
+				await setCachedAudio(cacheKey, audioBytes, 'audio/mpeg');
+				return { ok: true, bytes: audioBytes, cacheKey, fromCache: false };
+			} catch (err) {
+				return {
+					ok: false,
+					status: 503,
+					error: err instanceof Error ? err.message : 'TTS synthesis unavailable'
+				};
+			}
+		})().finally(() => {
+			inFlightTts.delete(cacheKey);
+		});
+
+		entry = { promise: job, waiters: 1 };
+		inFlightTts.set(cacheKey, entry);
+	}
+
+	const result = await entry.promise;
+	if (result.ok && result.stream) {
+		if (entry.waiters <= 1) {
+			const stream = entry.remainingStream ?? result.stream;
+			entry.remainingStream = undefined;
+			entry.waiters = 0;
+			return stream === result.stream ? result : { ...result, stream };
 		}
+		const sourceStream = entry.remainingStream ?? result.stream;
+		const [branch, rest] = sourceStream.tee();
+		entry.remainingStream = rest;
+		entry.waiters--;
+		return { ...result, stream: branch };
 	}
 
-	const day = options.day ?? (await getOrCreateBroadcastDay(req.date, stationId));
-	const segment = day.segments.find((s) => s.id === req.segmentId);
-	if (!segment) {
-		return { ok: false, status: 404, error: 'Broadcast segment not found' };
-	}
-
-	const textToSpeak = req.part === 'intro' ? segment.introText : segment.scriptText;
-	if (!textToSpeak || !textToSpeak.trim()) {
-		return {
-			ok: false,
-			status: 404,
-			error: 'No spoken text found for requested broadcast segment part'
-		};
-	}
-
-	try {
-		const audioBytes =
-			req.part === 'intro'
-				? await synthesizeDeepgramSpeech(textToSpeak, VOICE_APOLLO, options.deadlineAt)
-				: await synthesizeBroadcastScript(
-						textToSpeak,
-						segment.audio.voiceModel ?? VOICE_APOLLO,
-						options.deadlineAt
-					);
-
-		await setCachedAudio(cacheKey, audioBytes, 'audio/mpeg');
-		return { ok: true, bytes: audioBytes, cacheKey, fromCache: false };
-	} catch (err) {
-		return {
-			ok: false,
-			status: 503,
-			error: err instanceof Error ? err.message : 'TTS synthesis unavailable'
-		};
-	}
+	return result;
 }
 
 function segmentIdFromTtsUrl(url: string, fallback: string): string {
