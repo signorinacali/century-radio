@@ -6,7 +6,7 @@
 		pressed: boolean;
 		onclick: () => void;
 		disabled?: boolean;
-		ariaLabel?: string;
+		title?: string;
 		icon?: Snippet;
 		class?: string;
 		activeClass?: string;
@@ -18,7 +18,7 @@
 		pressed,
 		onclick,
 		disabled = false,
-		ariaLabel,
+		title,
 		icon,
 		class: className = '',
 		activeClass = 'border-[var(--cr-accent)] bg-[var(--cr-accent)] text-[var(--cr-accent-ink)] ring-1 ring-inset ring-current/40',
@@ -29,8 +29,8 @@
 <button
 	type="button"
 	aria-pressed={pressed}
-	aria-label={ariaLabel}
 	{disabled}
+	{title}
 	{onclick}
 	class="century-control century-tap inline-flex items-center justify-center gap-1.5 rounded-sm border font-mono font-semibold disabled:cursor-not-allowed disabled:opacity-50 {pressed
 		? activeClass

@@ -3,6 +3,7 @@
 	import BraunLabSkin from '$lib/components/BraunLabSkin.svelte';
 	import BroadcasterDeskSkin from '$lib/components/BroadcasterDeskSkin.svelte';
 	import ThemeToggle from '$lib/components/ThemeToggle.svelte';
+	import ToggleButton from '$lib/components/ui/ToggleButton.svelte';
 	import { radio } from '$lib/state/radioStore.svelte';
 	import {
 		SHORTCUTS_STORAGE_KEY,
@@ -169,22 +170,13 @@
 
 	<footer class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 border-t border-[var(--cr-border)] px-4 pt-4 pb-10 font-mono text-[11px] text-[var(--cr-muted)]">
 		<div class="flex flex-wrap items-center gap-2.5">
-			<button
-				type="button"
-				aria-pressed={shortcutsEnabled}
+			<ToggleButton
+				label="Shortcuts"
+				pressed={shortcutsEnabled}
 				onclick={toggleShortcuts}
-				class="century-control century-tap inline-flex items-center gap-1.5 rounded-sm border px-2 py-1 font-mono text-[11px] font-semibold {shortcutsEnabled
-					? 'border-[var(--cr-border-strong)] bg-[var(--cr-chassis)] text-[var(--cr-text)] hover:border-[var(--cr-accent)]'
-					: 'border-[var(--cr-border)] bg-transparent text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]'}"
-			>
-				<span
-					aria-hidden="true"
-					class="h-1.5 w-1.5 rounded-full {shortcutsEnabled
-						? 'bg-[var(--cr-accent)]'
-						: 'bg-[var(--cr-muted)]/60'}"
-				></span>
-				Shortcuts: {shortcutsEnabled ? 'On' : 'Off'}
-			</button>
+				inactiveClass="border-[var(--cr-border)] bg-transparent text-[var(--cr-muted)] hover:border-[var(--cr-accent)] hover:text-[var(--cr-text)]"
+				class="px-2 py-1 text-[11px]"
+			/>
 			<span class={shortcutsEnabled ? '' : 'opacity-45 line-through'}>
 				[P] Power · [Space] Pause · [M] Mute · [1–6] Stations · [V] Switch View
 			</span>
