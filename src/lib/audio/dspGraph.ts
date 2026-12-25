@@ -5,6 +5,7 @@ import { encodeMorseSymbols, type MorseSymbolEvent } from './morseEncoder';
 export type StreamErrorReason = 'error' | 'stalled';
 
 export const STREAM_STALL_TIMEOUT_MS = 12_000;
+export const STANDBY_SUSPEND_DELAY_MS = 650;
 
 export interface AudioPlayOptions {
 	startOffsetSec?: number;
@@ -82,6 +83,8 @@ export class CenturyAudioGraph {
 	};
 	private isInitialized = false;
 	private isPoweredOn = false;
+	private suspendTimer: ReturnType<typeof setTimeout> | null = null;
+	private suspendPromise: Promise<void> | null = null;
 
 	private activeMode: StationPreset['programMode'] | null = null;
 	private playbackToken = 0;
@@ -125,6 +128,7 @@ export class CenturyAudioGraph {
 	}
 
 	async ensureUnlocked(): Promise<void> {
+		if (!this.isPoweredOn) return;
 		if (this.ctx && this.ctx.state === 'suspended') {
 			try {
 				await this.ctx.resume();
@@ -290,18 +294,57 @@ export class CenturyAudioGraph {
 		this.isInitialized = true;
 	}
 
+	private clearSuspendTimer(): void {
+		if (this.suspendTimer !== null) {
+			clearTimeout(this.suspendTimer);
+			this.suspendTimer = null;
+		}
+	}
+
+	private scheduleStandbySuspend(): void {
+		this.clearSuspendTimer();
+		this.suspendTimer = setTimeout(() => {
+			this.suspendTimer = null;
+			if (this.isPoweredOn || !this.ctx || this.ctx.state !== 'running') return;
+			if (typeof this.ctx.suspend !== 'function') return;
+
+			const ctx = this.ctx;
+			let suspendCall: Promise<void>;
+			try {
+				suspendCall = Promise.resolve(ctx.suspend());
+			} catch {
+				return;
+			}
+
+			const tracked = suspendCall
+				.catch(() => {
+					// Ignore suspend errors if context was closed before suspension completed
+				})
+				.finally(() => {
+					if (this.suspendPromise === tracked) {
+						this.suspendPromise = null;
+					}
+				});
+			this.suspendPromise = tracked;
+		}, STANDBY_SUSPEND_DELAY_MS);
+	}
+
 	async setPower(on: boolean, volume = 0.8): Promise<void> {
+		this.clearSuspendTimer();
 		this.isPoweredOn = on;
 		if (on) {
+			if (this.suspendPromise) {
+				await this.suspendPromise;
+				if (!this.isPoweredOn) return;
+			}
 			await this.init();
-		}
-		if (!this.ctx || !this.isInitialized) return;
-
-		const now = this.ctx.currentTime;
-		if (on) {
+			if (!this.isPoweredOn || !this.ctx || !this.isInitialized) return;
 			if (this.ctx.state === 'suspended') {
 				await this.ctx.resume();
+				if (!this.isPoweredOn || !this.ctx || !this.isInitialized) return;
 			}
+
+			const now = this.ctx.currentTime;
 			this.masterWarmupGain.gain.cancelScheduledValues(now);
 			this.masterWarmupGain.gain.setValueAtTime(this.masterWarmupGain.gain.value, now);
 			this.masterWarmupGain.gain.linearRampToValueAtTime(volume, now + 2.4);
@@ -310,10 +353,15 @@ export class CenturyAudioGraph {
 			this.bedGain.gain.setTargetAtTime(0.72, now + 0.6, 0.5);
 			this.syncAuxiliaryGenerator();
 		} else {
+			if (!this.ctx || !this.isInitialized) return;
+
+			const now = this.ctx.currentTime;
 			this.masterWarmupGain.gain.cancelScheduledValues(now);
 			this.masterWarmupGain.gain.setTargetAtTime(0, now, 0.12);
+			this.bedGain.gain.cancelScheduledValues(now);
 			this.bedGain.gain.setTargetAtTime(0, now, 0.1);
 			this.stopAuxiliaryGenerator();
+			this.scheduleStandbySuspend();
 		}
 	}
 
@@ -890,6 +938,8 @@ export class CenturyAudioGraph {
 	}
 
 	destroy(): void {
+		this.clearSuspendTimer();
+		this.suspendPromise = null;
 		this.isPoweredOn = false;
 		this.stopCurrentAudio();
 		this.stopAuxiliaryGenerator();
