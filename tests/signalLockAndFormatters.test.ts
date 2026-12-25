@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SIGNAL_LOCK_THRESHOLD } from '../src/lib/physics/dialPhysics';
-import { radio } from '../src/lib/state/radioStore.svelte';
+import { radio, TUNE_SETTLE_DEBOUNCE_MS } from '../src/lib/state/radioStore.svelte';
 import { formatAudioStatusLabel } from '../src/lib/utils/formatters';
 
 describe('formatAudioStatusLabel', () => {
@@ -30,6 +30,7 @@ describe('formatAudioStatusLabel', () => {
 
 describe('RadioStore unified station metadata and signal-lock threshold', () => {
 	afterEach(() => {
+		vi.useRealTimers();
 		vi.restoreAllMocks();
 		radio.power = 'OFF';
 		radio.audioState = 'idle';
@@ -82,6 +83,7 @@ describe('RadioStore unified station metadata and signal-lock threshold', () => 
 	});
 
 	it('transitions lock, metadata, and audio playback cleanly at the 0.49 / 0.50 boundary', () => {
+		vi.useFakeTimers();
 		const stopSpy = vi.spyOn(radio.audio, 'stopCurrentAudio').mockImplementation(() => {});
 		const playSpy = vi.spyOn(radio.audio, 'playAudioUrl').mockResolvedValue(true);
 		const detentSpy = vi.spyOn(radio.audio, 'playMechanicalDetentClick').mockImplementation(() => {});
@@ -117,9 +119,13 @@ describe('RadioStore unified station metadata and signal-lock threshold', () => 
 			mode: 'broadcast',
 			locked: true
 		});
-		// Audio should have been triggered on crossing 0.49 -> 0.50 (even though nearestStation was already WCRN-AM)
-		expect(radio.audioState).not.toBe('idle');
+		// Lock, metadata, and DSP update immediately while audio waits for settle debounce
 		expect(tuningSpy).toHaveBeenCalled();
+		expect(radio.audioState).toBe('idle');
+
+		vi.advanceTimersByTime(TUNE_SETTLE_DEBOUNCE_MS);
+		// Audio should have been triggered on crossing 0.49 -> 0.50 once settled (even though nearestStation was already WCRN-AM)
+		expect(radio.audioState).not.toBe('idle');
 		expect(detentSpy).not.toThrow;
 		expect(playSpy).toBeDefined();
 	});
